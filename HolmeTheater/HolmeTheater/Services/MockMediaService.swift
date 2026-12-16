@@ -222,7 +222,9 @@ nonisolated struct MockMediaService: MediaService {
             status: show.isEnded ? "Ended" : "Continuing",
             endYear: show.isEnded ? show.title.year + 2 : nil,
             tagline: show.title.tagline,
-            people: people(for: index + 12, creator: true)
+            people: people(for: index + 12, creator: true),
+            // An empty list rather than none: the server answered, and there are no tags.
+            tags: []
         )
     }
 
@@ -331,6 +333,15 @@ nonisolated struct MockMediaService: MediaService {
     }
 
     // MARK: Browsing
+
+    func episodes(of series: MediaItem, offset: Int, limit: Int, newestFirst: Bool) async throws -> [MediaItem] {
+        try await episodesFromSeasons(of: series, offset: offset, limit: limit, newestFirst: newestFirst)
+    }
+
+    func isItem(_ itemID: String, inLibrary libraryID: String) async throws -> Bool {
+        try await simulateLatency()
+        return libraryID == Self.showLibrary.id && Self.shows.contains { $0.id == itemID }
+    }
 
     func libraries() async throws -> [Library] {
         try await simulateLatency()

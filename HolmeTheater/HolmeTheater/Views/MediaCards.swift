@@ -68,13 +68,12 @@ struct ItemCaption: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    /// Nil in a peek, which has no app model; its caption then keeps the numbers.
+    /// Optional so a caption drawn without an app model still works; it then keeps the numbers.
     @Environment(AppModel.self) private var appModel: AppModel?
 
     var body: some View {
         // A web show's episodes have a date in place of their numbers.
-        // (A peek has no app model in its environment, so it asks the app's settings directly.)
-        let item = (appModel?.webShows ?? WebShowSettings.current)?.displayed(item) ?? item
+        let item = appModel?.webShows.displayed(item) ?? item
         let lines = lines ?? item.captionLines
 
         VStack(alignment: .leading, spacing: 2) {

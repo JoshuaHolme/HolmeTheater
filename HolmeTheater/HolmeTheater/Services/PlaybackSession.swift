@@ -60,6 +60,9 @@ final class PlaybackSession {
     let player: AVPlayer
     let item: MediaItem
 
+    /// Says which shows are web shows, for the player's titles. Nil in previews, which then keep the numbers.
+    @ObservationIgnored let webShows: WebShowSettings?
+
     /// How the current stream is being delivered, and the tracks and qualities on offer.
     private(set) var info: PlaybackInfo
 
@@ -155,9 +158,11 @@ final class PlaybackSession {
         info: PlaybackInfo,
         service: any MediaService,
         settings: PlaybackSettings,
-        queue: Queue? = nil
+        queue: Queue? = nil,
+        webShows: WebShowSettings? = nil
     ) {
         self.queue = queue
+        self.webShows = webShows
         self.item = item
         self.info = info
         self.service = service
@@ -165,7 +170,7 @@ final class PlaybackSession {
         self.audioIndex = info.audioIndex
         self.subtitleIndex = info.subtitleIndex
         self.subtitles = SubtitleController(service: service, offset: settings.subtitleOffset(for: item.id))
-        self.player = AVPlayer(playerItem: Self.makePlayerItem(for: item, info: info))
+        self.player = AVPlayer(playerItem: Self.makePlayerItem(for: item, info: info, subtitle: webShows?.subtitle(for: item) ?? item.subtitle))
         // Waiting lets the player hold back to build a buffer and carry on by itself after a stall. Without it, a
         // dip in the network pauses a direct-play file for good (4K files at high bitrates stall often on Wi-Fi).
         player.automaticallyWaitsToMinimizeStalling = true
@@ -188,7 +193,7 @@ final class PlaybackSession {
         stop(then: onStop)
     }
 
-    private static func makePlayerItem(for item: MediaItem, info: PlaybackInfo) -> AVPlayerItem {
+    private static func makePlayerItem(for item: MediaItem, info: PlaybackInfo, subtitle: String?) -> AVPlayerItem {
         let playerItem = AVPlayerItem(url: info.url)
         // Buffer well ahead so a dip in the network doesn't run the buffer dry. (The default is a few seconds.) This
         // is only a hint: the system still caps it by memory, and a transcode can only be buffered as far as the
@@ -209,7 +214,7 @@ final class PlaybackSession {
             entry.extendedLanguageTag = "und"
             metadata.append(entry)
         }
-        add(.iTunesMetadataTrackSubTitle, WebShowSettings.current?.subtitle(for: item) ?? item.subtitle)
+        add(.iTunesMetadataTrackSubTitle, subtitle)
         add(.commonIdentifierDescription, item.overview)
         add(.quickTimeMetadataGenre, item.genres.first)
         #endif
@@ -549,7 +554,7 @@ final class PlaybackSession {
             await service.report(.started, for: item, info: newInfo, position: resumeAt, isPaused: !wasPlaying)
         }
 
-        player.replaceCurrentItem(with: Self.makePlayerItem(for: item, info: newInfo))
+        player.replaceCurrentItem(with: Self.makePlayerItem(for: item, info: newInfo, subtitle: webShows?.subtitle(for: item) ?? item.subtitle))
         player.automaticallyWaitsToMinimizeStalling = true
         await player.seek(to: CMTime(seconds: resumeAt, preferredTimescale: 600))
         guard !isStopped else { return }

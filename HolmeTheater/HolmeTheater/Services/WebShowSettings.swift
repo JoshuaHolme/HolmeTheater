@@ -40,13 +40,14 @@ final class WebShowSettings {
 
     /// Whether a show is in any marked library, by the show's ID, so each is only looked up once. Cleared when the marked
     /// libraries change.
-    @ObservationIgnored private var libraryMembership: [String: Bool] = [:]
+    private var libraryMembership: [String: Bool] = [:]
 
     /// What the server's tags said of a show, by its ID, for screens that only know a show by its ID (an episode's).
-    /// Only for a minute, so a tag added or removed on the server is picked up soon after, not at the next launch.
+    /// Only for a while, so a tag added or removed on the server is picked up later, not at the next launch. (A show's own
+    /// page reads its tags afresh.)
     @ObservationIgnored private var taggedEntries: [String: (isTagged: Bool, date: Date)] = [:]
 
-    private static let taggedLifetime: TimeInterval = 60
+    private static let taggedLifetime: TimeInterval = 15 * 60
 
     private var taggedShows: TaggedLookup { TaggedLookup(entries: taggedEntries) }
 
@@ -68,14 +69,9 @@ final class WebShowSettings {
         self.defaults = defaults
         stored = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode(Stored.self, from: $0) } ?? Stored()
         webSeriesIDs = Set(defaults.stringArray(forKey: Self.discoveredKey) ?? [])
-        Self.current = self
     }
 
     private static let discoveredKey = "webShowSettings.discovered"
-
-    /// The settings the app is using, for places that build text outside a view and so can't read the environment: a peek,
-    /// a VoiceOver label, the player's title, Now Playing. The most recent one made, which in the app is the only one.
-    private(set) static weak var current: WebShowSettings?
 
     /// Goes up whenever a mark changes, so a screen can ask again.
     private(set) var revision = 0
@@ -90,8 +86,13 @@ final class WebShowSettings {
         }
     }
 
-    /// Lookups under way, by show, so a shelf of episodes of one show asks once.
+    /// Lookups under way, by show and ``revision``, so a shelf of episodes of one show asks once, and a lookup started before
+    /// the marks changed isn't joined after.
     @ObservationIgnored private var lookups: [String: Task<Bool?, Never>] = [:]
+
+    /// Shows whose tags are to be asked for in the next request, and that request, so a screen of many shows asks once.
+    @ObservationIgnored private var queuedTagIDs: Set<String> = []
+    @ObservationIgnored private var tagBatch: Task<Void, Never>?
 
     // MARK: Display
 
@@ -139,7 +140,12 @@ final class WebShowSettings {
     func isMarked(showID: String) -> Bool { stored.showIDs.contains(showID) }
 
     func setMarked(_ isMarked: Bool, showID: String) {
-        if isMarked { stored.showIDs.insert(showID) } else { stored.showIDs.remove(showID) }
+        if isMarked {
+            stored.showIDs.insert(showID)
+        } else {
+            stored.showIDs.remove(showID)
+            webSeriesIDs.remove(showID)
+        }
     }
 
     /// Whether the user marked this library, which makes every show in it a web show.
@@ -147,6 +153,18 @@ final class WebShowSettings {
 
     func setMarked(_ isMarked: Bool, libraryID: String) {
         if isMarked { stored.libraryIDs.insert(libraryID) } else { stored.libraryIDs.remove(libraryID) }
+    }
+
+    /// Whether a show is known to be in a marked library, which makes it a web show whatever its own mark says.
+    func isInMarkedLibrary(showID: String) -> Bool { libraryMembership[showID] == true }
+
+    /// A web show's seasons (usually one for each year) in the order the user chose, newest first unless set otherwise.
+    /// Specials (season 0) stay last either way.
+    func ordered(_ seasons: [MediaItem]) -> [MediaItem] {
+        let newestFirst = !oldestFirst
+        // Specials go after every numbered season, whichever way they run.
+        func rank(_ season: MediaItem) -> Int { (season.episodeNumber ?? 0) > 0 ? season.episodeNumber ?? 0 : (newestFirst ? -1 : Int.max) }
+        return seasons.sorted { newestFirst ? rank($0) > rank($1) : rank($0) < rank($1) }
     }
 
     // MARK: Asking
@@ -170,17 +188,18 @@ final class WebShowSettings {
     /// which library it's in if any library is marked. Anything the server can't say counts as no.
     func isWebShow(seriesID: String, series: MediaItem? = nil, service: any MediaService) async -> Bool {
         let answer: Bool
+        let key = "\(revision)|\(seriesID)"
         if let immediate = immediateAnswer(seriesID: seriesID, series: series) {
             answer = immediate
-        } else if let running = lookups[seriesID] {
+        } else if let running = lookups[key] {
             let found = await running.value
             answer = found ?? webSeriesIDs.contains(seriesID)
             guard found != nil else { return answer }
         } else {
             let lookup = Task { await self.lookUp(seriesID: seriesID, service: service) }
-            lookups[seriesID] = lookup
+            lookups[key] = lookup
             let found = await lookup.value
-            lookups[seriesID] = nil
+            lookups[key] = nil
             // The server couldn't say (offline, say): what was found before stands.
             answer = found ?? webSeriesIDs.contains(seriesID)
             guard found != nil else { return answer }
@@ -198,18 +217,22 @@ final class WebShowSettings {
     private func lookUp(seriesID: String, service: any MediaService) async -> Bool? {
         if taggedShows[seriesID] == nil {
             // Without the tag list (a downloaded copy, answering because the server can't) there's no answer.
-            guard let fetched = try? await service.items(withIDs: [seriesID]).first, fetched.tags != nil else { return nil }
-            recordTagged(fetched.hasWebShowTag, seriesID: seriesID)
-            if fetched.hasWebShowTag { return true }
+            await fetchTags(including: seriesID, service: service)
+            guard let isTagged = taggedShows[seriesID] else { return nil }
+            if isTagged { return true }
         }
 
         // Read again, as `stored` can have changed while the server answered.
         let libraryIDs = stored.libraryIDs
+        let startRevision = revision
         guard !libraryIDs.isEmpty else { return false }
         var couldAsk = true
         for libraryID in libraryIDs.sorted() {
             do {
-                if try await service.isItem(seriesID, inLibrary: libraryID) {
+                let isInLibrary = try await service.isItem(seriesID, inLibrary: libraryID)
+                // The marks changed while the server answered, so this says nothing about the new ones.
+                guard revision == startRevision else { return nil }
+                if isInLibrary {
                     libraryMembership[seriesID] = true
                     return true
                 }
@@ -218,9 +241,29 @@ final class WebShowSettings {
             }
         }
         // A library that couldn't be asked might hold it, so that isn't an answer.
-        guard couldAsk else { return nil }
+        guard couldAsk, revision == startRevision else { return nil }
         libraryMembership[seriesID] = false
         return false
+    }
+
+    /// Asks the server for a show's tags, along with those of every other show asked about at about the same time.
+    private func fetchTags(including seriesID: String, service: any MediaService) async {
+        queuedTagIDs.insert(seriesID)
+        if tagBatch == nil {
+            tagBatch = Task {
+                // A moment for the other cards on screen to ask too.
+                try? await Task.sleep(for: .milliseconds(50))
+                let ids = queuedTagIDs.sorted()
+                queuedTagIDs = []
+                tagBatch = nil
+                guard let shows = try? await service.items(withIDs: ids) else { return }
+                // A copy with no tag list (a download) says nothing either way.
+                for show in shows where show.tags != nil {
+                    recordTagged(show.hasWebShowTag, seriesID: show.id)
+                }
+            }
+        }
+        await tagBatch?.value
     }
 
     /// Whether the server's tag makes a show a web show, as far as is known. Nil if it hasn't been looked up.

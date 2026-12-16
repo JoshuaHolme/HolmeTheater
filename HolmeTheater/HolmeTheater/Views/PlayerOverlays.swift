@@ -164,7 +164,7 @@ private struct NextEpisodeCard: View {
                         Text("Up Next")
                             .font(.caption.weight(.semibold))
                             .secondaryPlayerText()
-                        if let line = Self.numberLine(for: next) {
+                        if let line = Self.numberLine(for: next, webShows: session.webShows) {
                             Text(line)
                                 .font(.caption)
                                 .secondaryPlayerText()
@@ -181,7 +181,7 @@ private struct NextEpisodeCard: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Up next: \(Self.numberLine(for: next) ?? ""), \(next.title)")
+            .accessibilityLabel("Up next: \(Self.numberLine(for: next, webShows: session.webShows) ?? ""), \(next.title)")
             .accessibilityHint("Plays the episode")
             .accessibilityAddTraits(.isButton)
 
@@ -250,9 +250,9 @@ private struct NextEpisodeCard: View {
     }
 
     /// "Season 2, Episode 4", or what's known of it.
-    private static func numberLine(for item: MediaItem) -> String? {
+    private static func numberLine(for item: MediaItem, webShows: WebShowSettings?) -> String? {
         // A web show's video has the day it was published instead.
-        if WebShowSettings.current?.hidesNumbers(of: item) == true { return item.publishedDateText }
+        if webShows?.hidesNumbers(of: item) == true { return item.publishedDateText }
         return switch (item.seasonNumber, item.episodeNumber) {
         case let (season?, episode?): String(localized: "Season \(season), Episode \(episode)")
         case let (nil, episode?): String(localized: "Episode \(episode)")

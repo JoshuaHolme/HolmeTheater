@@ -237,10 +237,10 @@ extension MediaItem {
         }
     }
 
-    /// What VoiceOver reads for an item's card or row: its caption, then how much of it has been watched.
+    /// What VoiceOver reads for an item's card or row: its caption, then how much of it has been watched. For an episode,
+    /// read it from ``WebShowSettings/displayed(_:)``'s copy, so a web show's is read with its date, not its numbers.
     var accessibilityDescription: String {
-        // A web show's episode is read with its date, not its numbers.
-        var parts = (WebShowSettings.current?.displayed(self) ?? self).captionLines
+        var parts = captionLines
         if showsWatchedBadge {
             parts.append(String(localized: "Watched"))
         } else if let playedFraction {

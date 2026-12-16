@@ -450,8 +450,8 @@ extension MediaService {
     /// Services with no libraries of their own don't know where an item is.
     func isItem(_ itemID: String, inLibrary libraryID: String) async throws -> Bool { false }
 
-    /// ``episodes(of:offset:limit:)`` worked out from the show's seasons: every season's episodes, newest first. Slower than
-    /// a server asked to sort them, as it needs every season, but it works wherever the seasons do, such as offline.
+    /// ``episodes(of:offset:limit:newestFirst:)`` worked out from the show's seasons: every season's episodes, by date. Slower
+    /// than a server asked to sort them, as it needs every season, but it works wherever the seasons do, such as offline.
     func episodesFromSeasons(of series: MediaItem, offset: Int, limit: Int, newestFirst: Bool) async throws -> [MediaItem] {
         var all: [MediaItem] = []
         if series.kind == .season {

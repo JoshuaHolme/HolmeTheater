@@ -149,7 +149,7 @@ struct ShelfListView: View {
                 // Built once and shared by the "more" menu and the long-press menu.
                 let actions = watchActions.actions(for: item, navigation: navigation, omitting: omittedLinks)
                 tvTarget(for: item, actions: actions) {
-                    ItemRow(item: item, captionLines: captionLines(for: item), actions: actions, peek: WatchActions.peekSpec(for: item, actions: actions, navigation: navigation))
+                    ItemRow(item: item, captionLines: captionLines(for: item), actions: actions, peek: WatchActions.peekSpec(for: item, actions: actions, navigation: navigation, webShows: appModel.webShows))
                 }
             }
 
@@ -175,7 +175,7 @@ struct ShelfListView: View {
                     ForEach(items) { item in
                         let actions = watchActions.actions(for: item, navigation: navigation, omitting: omittedLinks)
                         tvTarget(for: item, actions: actions) {
-                            ShelfGridCard(item: item, actions: actions, captionLines: captionLines(for: item), peek: WatchActions.peekSpec(for: item, actions: actions, navigation: navigation))
+                            ShelfGridCard(item: item, actions: actions, captionLines: captionLines(for: item), peek: WatchActions.peekSpec(for: item, actions: actions, navigation: navigation, webShows: appModel.webShows))
                         }
                     }
                 }
@@ -200,7 +200,7 @@ struct ShelfListView: View {
         .contextMenu {
             ItemActionButtons(entries: actions?.menuEntries(for: item) ?? [])
         }
-        .accessibilityLabel(item.accessibilityDescription)
+        .accessibilityLabel(appModel.webShows.displayed(item).accessibilityDescription)
         #else
         content()
         #endif

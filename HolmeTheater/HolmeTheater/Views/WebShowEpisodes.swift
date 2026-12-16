@@ -156,7 +156,7 @@ struct WebEpisodesSection: View {
         .contextMenu { ItemActionButtons(entries: actions?.menuEntries(for: episode) ?? []) }
         .accessibilityLabel(episode.webAccessibilityDescription)
         #else
-        WebEpisodeCard(item: episode, actions: actions, peek: WatchActions.peekSpec(for: episode, actions: actions, navigation: navigation))
+        WebEpisodeCard(item: episode, actions: actions, peek: WatchActions.peekSpec(for: episode, actions: actions, navigation: navigation, webShows: appModel.webShows))
         #endif
     }
 
@@ -201,7 +201,7 @@ struct WebEpisodesSection: View {
         isLoading = false
 
         // The order changed meanwhile, and the page was dropped: the new order's first page is still to load.
-        if startedIn != generation, !Task.isCancelled {
+        if startedIn != generation {
             Task { await loadMore() }
         }
 
@@ -241,12 +241,18 @@ struct WebEpisodesSection: View {
         }
         needsRefresh = false
         isLoading = true
-        defer { isLoading = false }
 
         let limit = max(nextOffset, Self.pageSize)
         let startedIn = generation
-        guard let fresh = try? await appModel.service.episodes(of: series, offset: 0, limit: limit, newestFirst: !oldestFirst),
-              startedIn == generation else { return }
+        let fresh = try? await appModel.service.episodes(of: series, offset: 0, limit: limit, newestFirst: !oldestFirst)
+        isLoading = false
+
+        // Reset meanwhile: the footer's load was turned away while this ran, so the first page is still to load.
+        guard startedIn == generation else {
+            Task { await loadMore() }
+            return
+        }
+        guard let fresh else { return }
         episodes = fresh
         nextOffset = fresh.count
         hasMore = fresh.count >= limit

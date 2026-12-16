@@ -99,6 +99,7 @@ final class AppModel {
         self.service = OfflineFallbackMediaService(base: service, store: store)
         self.downloads = DownloadManager(service: service, store: store)
         self.sessionStore = KeychainSessionStore(keychain: KeychainStore(service: Self.keychainNamespace(for: service)))
+        downloads.webShows = webShows
     }
 
     /// Creates a model already in `state`, for SwiftUI previews and tests.
@@ -119,6 +120,7 @@ final class AppModel {
         self.support = SupportStore(defaults: UserDefaults(suiteName: "SupportPreviews") ?? .standard)
         self.sessionStore = sessionStore
         playbackSettings.scope = cacheScope
+        downloads.webShows = webShows
     }
 
     /// Does what the app does once at launch: picks up the saved session, starts watching for purchases and for the date

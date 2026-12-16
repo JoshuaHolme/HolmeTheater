@@ -104,6 +104,9 @@ struct ShowDetailView: View {
 
     /// The hero controls focus can be sent to. Only Play, so far.
     enum HeroControl { case play }
+
+    /// Whether focus has been sent to Play on a web show's season page, so it's only done once.
+    @State var didFocusWebSeasonPlay = false
     #endif
 
     /// How many lines a short line of the hero's text gets: two, or all it needs at accessibility sizes, where
@@ -140,8 +143,11 @@ struct ShowDetailView: View {
         return appModel.webShows.immediateAnswer(seriesID: seriesID, series: item.kind == .series ? current : nil) ?? webShowAnswer ?? false
     }
 
-    /// Whether the user may mark this show as a web show: it's a show, and the server hasn't already tagged it.
-    var canMarkWebShow: Bool { item.kind == .series && !current.hasWebShowTag }
+    /// Whether the user may mark this show as a web show: it's a show, and neither the server's tag nor a marked library
+    /// already makes it one.
+    var canMarkWebShow: Bool {
+        item.kind == .series && !current.hasWebShowTag && !appModel.webShows.isInMarkedLibrary(showID: item.id)
+    }
 
     /// How a web show's videos are opened and played: selecting one plays it.
     var webNavigation: ItemNavigation {
@@ -261,6 +267,15 @@ struct ShowDetailView: View {
         // Play appears once its episode has loaded, after focus has already settled somewhere else.
         // A season's focus goes to its first unwatched episode, which its shelf asks for, so Play doesn't take it back.
         .onChange(of: nextEpisode?.id) { if !isSeason { resetFocus(in: focusNamespace) } }
+        // A web show's season has a feed rather than the shelf that takes focus, so Play takes it once it's there.
+        .task(id: isSeason && isWebShow && nextEpisode != nil) {
+            guard isSeason, isWebShow, nextEpisode != nil, !didFocusWebSeasonPlay else { return }
+            // Time for the button to lay out, and for the focus engine to settle.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            didFocusWebSeasonPlay = true
+            focusedControl = .play
+        }
         // An episode or movie has its Play button from the first frame, and the focus engine settles on whatever
         // comes first on the page (the description) before the preference is read. Ask again once it has settled,
         // only the first time so coming back to the page doesn't take focus from where the user was.

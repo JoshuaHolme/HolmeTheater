@@ -241,6 +241,7 @@ private struct TVCastButtonStyle: ButtonStyle {
 /// buttons to play it at once or stay.
 private struct TVUpNextCard: View {
     let next: MediaItem
+    let webShows: WebShowSettings?
     /// When the system starts the episode by itself, if the viewer does nothing.
     let acceptanceDate: Date?
     let accept: () -> Void
@@ -263,7 +264,7 @@ private struct TVUpNextCard: View {
                     Text("Up Next")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    if let line = Self.numberLine(for: next) {
+                    if let line = Self.numberLine(for: next, webShows: webShows) {
                         Text(line)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -314,9 +315,9 @@ private struct TVUpNextCard: View {
     }
 
     /// "Season 2, Episode 4", or what's known of it.
-    private static func numberLine(for item: MediaItem) -> String? {
+    private static func numberLine(for item: MediaItem, webShows: WebShowSettings?) -> String? {
         // A web show's video has the day it was published instead.
-        if WebShowSettings.current?.hidesNumbers(of: item) == true { return item.publishedDateText }
+        if webShows?.hidesNumbers(of: item) == true { return item.publishedDateText }
         return switch (item.seasonNumber, item.episodeNumber) {
         case let (season?, episode?): String(localized: "Season \(season), Episode \(episode)")
         case let (nil, episode?): String(localized: "Episode \(episode)")
@@ -329,12 +330,13 @@ private struct TVUpNextCard: View {
 /// behind it. Menu puts the card away, like Cancel.
 struct TVUpNextOverlay: View {
     let next: MediaItem
+    let webShows: WebShowSettings?
     let acceptanceDate: Date
     let accept: () -> Void
     let reject: () -> Void
 
     var body: some View {
-        TVUpNextCard(next: next, acceptanceDate: acceptanceDate, accept: accept, reject: reject)
+        TVUpNextCard(next: next, webShows: webShows, acceptanceDate: acceptanceDate, accept: accept, reject: reject)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .padding(20)
             .onExitCommand(perform: reject)

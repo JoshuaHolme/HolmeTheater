@@ -12,7 +12,7 @@ extension ShowDetailView {
     var hero: some View {
         VStack(alignment: .leading, spacing: Self.detailsSpacing) {
             // Where the hero is too narrow for the artwork to sit in its corner, it's the first thing in the details.
-            if usesPosterArtwork, !showsCornerArtwork, let artworkURL = cornerArtworkURL {
+            if usesPosterArtwork, screenSize.width > 0, !showsCornerArtwork, let artworkURL = cornerArtworkURL {
                 inlineArtwork(artworkURL)
             }
 
@@ -249,26 +249,24 @@ extension ShowDetailView {
             .overlay(alignment: .topTrailing) {
                 if usesPosterArtwork, showsCornerArtwork, let artworkURL = cornerArtworkURL {
                     GeometryReader { proxy in
-                        do {
-                            CachedAsyncImage(url: artworkURL) { phase in
-                                if case .success(let image) = phase {
-                                    image.resizable().scaledToFit()
-                                }
+                        CachedAsyncImage(url: artworkURL) { phase in
+                            if case .success(let image) = phase {
+                                image.resizable().scaledToFit()
                             }
-                            // Fitted inside a box, so the picture's shape doesn't matter: a season's tall poster is limited by its
-                            // height, an episode's widescreen still (or a web show's wide artwork) by its width, and neither
-                            // can run past the hero's edge or reach over its details.
-                            .frame(
-                                maxWidth: proxy.size.width * (isEpisode ? Self.sharpStillFraction : Self.sharpPosterMaxWidthFraction),
-                                maxHeight: proxy.size.height * Self.sharpPosterFraction
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-                            .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                            .padding(.trailing, Self.sharpPosterInset)
-                            // Clear of the navigation bar where there is one, then the same inset as the side.
-                            .padding(.top, Self.minArtworkAboveDetails + Self.sharpPosterInset)
                         }
+                        // Fitted inside a box, so the picture's shape doesn't matter: a season's tall poster is limited by its
+                        // height, an episode's widescreen still (or a web show's wide artwork) by its width, and neither
+                        // can run past the hero's edge or reach over its details.
+                        .frame(
+                            maxWidth: proxy.size.width * (isEpisode ? Self.sharpStillFraction : Self.sharpPosterMaxWidthFraction),
+                            maxHeight: proxy.size.height * Self.sharpPosterFraction
+                        )
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .padding(.trailing, Self.sharpPosterInset)
+                        // Clear of the navigation bar where there is one, then the same inset as the side.
+                        .padding(.top, Self.minArtworkAboveDetails + Self.sharpPosterInset)
                     }
                 }
             }

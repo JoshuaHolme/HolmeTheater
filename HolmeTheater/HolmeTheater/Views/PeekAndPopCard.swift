@@ -133,6 +133,9 @@ private struct PeekInteractionView<Peek: View>: UIViewRepresentable {
     let isAccessibilityElement: Bool
     let peek: Peek
 
+    /// Passed on to the peek, whose hosting controller doesn't inherit the environment.
+    @Environment(AppModel.self) private var appModel: AppModel?
+
     func makeUIView(context: Context) -> PeekUIView<Peek> {
         PeekUIView(peek: peek)
     }
@@ -140,6 +143,7 @@ private struct PeekInteractionView<Peek: View>: UIViewRepresentable {
     func updateUIView(_ view: PeekUIView<Peek>, context: Context) {
         view.update(
             peek: peek,
+            appModel: appModel,
             menu: menu,
             accessibilityLabel: accessibilityLabel,
             onTap: onTap,
@@ -153,6 +157,7 @@ private struct PeekInteractionView<Peek: View>: UIViewRepresentable {
 /// A clear view with a tap and a context menu interaction. See `peekAndPop`.
 private final class PeekUIView<Peek: View>: UIView, UIContextMenuInteractionDelegate {
     private var peek: Peek
+    private var appModel: AppModel?
     private var menu: [ItemMenuEntry] = []
     private var onTap: () -> Void = {}
     private var onOpen: () -> Void = {}
@@ -175,6 +180,7 @@ private final class PeekUIView<Peek: View>: UIView, UIContextMenuInteractionDele
     /// Takes the latest peek, menu and actions from SwiftUI, which rebuilds them on every state change.
     func update(
         peek: Peek,
+        appModel: AppModel?,
         menu: [ItemMenuEntry],
         accessibilityLabel: String,
         onTap: @escaping () -> Void,
@@ -183,6 +189,7 @@ private final class PeekUIView<Peek: View>: UIView, UIContextMenuInteractionDele
         isAccessibilityElement: Bool
     ) {
         self.peek = peek
+        self.appModel = appModel
         self.menu = menu
         self.onTap = onTap
         self.onOpen = onOpen
@@ -266,7 +273,7 @@ private final class PeekUIView<Peek: View>: UIView, UIContextMenuInteractionDele
     }
 
     private func makePeekController() -> UIViewController {
-        let controller = UIHostingController(rootView: peek)
+        let controller = UIHostingController(rootView: peek.environment(appModel))
         controller.view.backgroundColor = .systemBackground
         controller.preferredContentSize = controller.sizeThatFits(
             in: CGSize(width: ItemPeek.width, height: CGFloat.greatestFiniteMagnitude)

@@ -60,7 +60,7 @@ struct WebShowSettingsView: View {
                 TVSettingsHeading(title: "Libraries")
                 if let libraries {
                     ForEach(libraries) { library in
-                        TVToggleRow(title: LocalizedStringKey(library.name), isOn: isMarked(library))
+                        TVToggleRow(title: "\(library.name)", isOn: isMarked(library))
                     }
                     if libraries.isEmpty {
                         TVSettingsCaption(text: "No TV libraries")
@@ -141,16 +141,24 @@ private struct WebShowPickerView: View {
     @State private var failed = false
     @State private var search = ""
 
+    /// Which TV libraries each show is in, by the show's ID.
+    @State private var showLibraries: [String: Set<String>] = [:]
+
     private var matching: [MediaItem] {
         guard let shows else { return [] }
         let query = search.trimmingCharacters(in: .whitespaces)
         return query.isEmpty ? shows : shows.filter { $0.title.localizedStandardContains(query) }
     }
 
-    /// The switch for a show. One the server has tagged is on, and can only be turned off on the server.
+    /// Whether a show's switch can't be changed here: its tag or its library already makes it a web show.
+    private func isLocked(_ show: MediaItem) -> Bool {
+        show.hasWebShowTag || showLibraries[show.id, default: []].contains { appModel.webShows.isMarked(libraryID: $0) }
+    }
+
+    /// The switch for a show. One that's locked is on.
     private func isWebShow(_ show: MediaItem) -> Binding<Bool> {
         Binding(
-            get: { show.hasWebShowTag || appModel.webShows.isMarked(showID: show.id) },
+            get: { isLocked(show) || appModel.webShows.isMarked(showID: show.id) },
             set: { appModel.webShows.setMarked($0, showID: show.id) }
         )
     }
@@ -166,13 +174,13 @@ private struct WebShowPickerView: View {
         VStack(alignment: .leading, spacing: 16) {
             if shows != nil {
                 ForEach(matching) { show in
-                    TVToggleRow(title: LocalizedStringKey(show.title), isOn: isWebShow(show))
-                        .disabled(show.hasWebShowTag)
+                    TVToggleRow(title: "\(show.title)", isOn: isWebShow(show))
+                        .disabled(isLocked(show))
                 }
                 if matching.isEmpty {
                     TVSettingsCaption(text: "No shows")
                 }
-                TVSettingsCaption(text: "A show tagged \"web show\" on your server stays on until you remove the tag there.")
+                TVSettingsCaption(text: "A show tagged \"web show\" on your server stays on until you remove the tag there. A show in a library marked as web shows stays on until you turn the library off.")
             } else if failed {
                 TVSettingsCaption(text: "Couldn't load your shows.")
             } else {
@@ -188,10 +196,10 @@ private struct WebShowPickerView: View {
                 Section {
                     ForEach(matching) { show in
                         Toggle(show.title, isOn: isWebShow(show))
-                            .disabled(show.hasWebShowTag)
+                            .disabled(isLocked(show))
                     }
                 } footer: {
-                    Text("A show tagged \"web show\" on your server stays on until you remove the tag there.")
+                    Text("A show tagged \"web show\" on your server stays on until you remove the tag there. A show in a library marked as web shows stays on until you turn the library off.")
                 }
             } else if failed {
                 Text("Couldn't load your shows.")
@@ -216,9 +224,13 @@ private struct WebShowPickerView: View {
         do {
             let libraries = try await appModel.service.libraries().filter { $0.kind == .tvShows && $0.role == .library }
             var all: [MediaItem] = []
+            var membership: [String: Set<String>] = [:]
             for library in libraries {
-                all += try await appModel.service.items(in: library)
+                let items = try await appModel.service.items(in: library)
+                for item in items { membership[item.id, default: []].insert(library.id) }
+                all += items
             }
+            showLibraries = membership
             var seen = Set<String>()
             shows = all
                 .filter { $0.kind == .series && seen.insert($0.id).inserted }

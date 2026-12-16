@@ -42,7 +42,7 @@ struct SeasonsSection: View {
             await ImageCache.shared.preload(children.prefix(6).compactMap(\.posterURL))
             return children
         }, reloadID: reloadID, pullsToRefresh: false, placeholder: SkeletonShelf(cardCount: 4)) { loaded in
-            let children = ordered(loaded)
+            let children = isWebShow ? appModel.webShows.ordered(loaded) : loaded
             VStack(alignment: .leading, spacing: Layout.shelfHeadingGap) {
                 if children.count == 1, let season = children.first {
                     // A show with a single season is a mini series: its episodes stand in for the one season.
@@ -63,17 +63,7 @@ struct SeasonsSection: View {
                 }
             }
         }
-        .navigationDestination(isPresented: $showsSeasonList) { SeasonListView(series: item) }
-    }
-
-    /// A web show's seasons (usually one for each year) in the order the user chose, newest first unless set otherwise.
-    /// Specials (season 0) stay last either way. Any other show's keep the server's order.
-    private func ordered(_ seasons: [MediaItem]) -> [MediaItem] {
-        guard isWebShow else { return seasons }
-        let newestFirst = !appModel.webShows.oldestFirst
-        // Specials go after every numbered season, whichever way they run.
-        func rank(_ season: MediaItem) -> Int { (season.episodeNumber ?? 0) > 0 ? season.episodeNumber ?? 0 : (newestFirst ? -1 : Int.max) }
-        return seasons.sorted { newestFirst ? rank($0) > rank($1) : rank($0) < rank($1) }
+        .navigationDestination(isPresented: $showsSeasonList) { SeasonListView(series: item, isWebShow: isWebShow) }
     }
 
     /// A horizontally scrolling row of season posters. It pads its own ends, so it scrolls edge to edge.
@@ -100,7 +90,7 @@ struct SeasonsSection: View {
         // A UIKit layer over the card, so that tapping the preview can open the season, as on the home screen.
         SeasonCard(season: season)
             .cardWidth(Layout.posterWidth)
-            .peekAndPop(WatchActions.peekSpec(for: season, actions: actions, navigation: seasonNavigation))
+            .peekAndPop(WatchActions.peekSpec(for: season, actions: actions, navigation: seasonNavigation, webShows: appModel.webShows))
         #else
         Button { open(season) } label: {
             SeasonCard(season: season)
@@ -207,6 +197,9 @@ struct EpisodeShelf: View {
 struct SeasonListView: View {
     let series: MediaItem
 
+    /// Whether the show is a web show, whose seasons are listed in the user's chosen order.
+    var isWebShow = false
+
     @Environment(AppModel.self) private var appModel
 
     /// A watch-state change waiting for confirmation, or an error to show.
@@ -232,12 +225,12 @@ struct SeasonListView: View {
     var body: some View {
         AsyncContent(load: { try await appModel.service.children(of: series) }, reloadID: reloadCount, placeholder:
             SkeletonScroll { SkeletonRows(count: 6).padding(.horizontal) }
-        ) { seasons in
-            List(seasons) { season in
+        ) { loaded in
+            List(isWebShow ? appModel.webShows.ordered(loaded) : loaded) { season in
                 // Built once and shared by the "more" menu and the long-press menu.
                 // Already inside the show, so there's no "Go to Show".
                 let actions = watchActions.actions(for: season, navigation: navigation, omitting: [.show])
-                let row = ItemRow(item: season, captionLines: [season.seasonTitle, season.seasonDetailLine].compactMap { $0 }, actions: actions, peek: WatchActions.peekSpec(for: season, actions: actions, navigation: navigation))
+                let row = ItemRow(item: season, captionLines: [season.seasonTitle, season.seasonDetailLine].compactMap { $0 }, actions: actions, peek: WatchActions.peekSpec(for: season, actions: actions, navigation: navigation, webShows: appModel.webShows))
                 #if os(tvOS)
                 // The row is the button, so it has one focus stop; its actions are in the long-press menu.
                 Button { openedSeason = season } label: { row.padding(12) }

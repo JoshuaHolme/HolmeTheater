@@ -176,13 +176,10 @@ nonisolated struct OfflineFallbackMediaService: MediaService {
     }
 
     func episodes(of series: MediaItem, offset: Int, limit: Int, newestFirst: Bool) async throws -> [MediaItem] {
-        // The server sorts and pages them. Without it (or if it fails), the downloaded seasons stand in.
+        // The server sorts and pages them. Offline, the downloaded seasons stand in. A request that fails while online is
+        // passed on: a page of downloads in its place would replace or cut short what's already listed.
         if NetworkMonitor.shared.isOnline {
-            do {
-                return try await base.episodes(of: series, offset: offset, limit: limit, newestFirst: newestFirst)
-            } catch {
-                if error is CancellationError { throw error }
-            }
+            return try await base.episodes(of: series, offset: offset, limit: limit, newestFirst: newestFirst)
         }
         return try await episodesFromSeasons(of: series, offset: offset, limit: limit, newestFirst: newestFirst)
     }

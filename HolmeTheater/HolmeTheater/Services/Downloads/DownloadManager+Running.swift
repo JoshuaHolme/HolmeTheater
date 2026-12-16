@@ -396,9 +396,13 @@ extension DownloadManager {
         #endif
         #if os(iOS)
         let members = records.filter { batch.contains($0.id) }
-        guard let progress = DownloadBatchProgress(members: members) else {
+        guard var progress = DownloadBatchProgress(members: members) else {
             endActivity()
             return
+        }
+        // A web show's episode has its date in place of its numbers.
+        if members.count == 1, let only = members.first, let webShows {
+            progress.subtitle = webShows.subtitle(for: only.item)
         }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         if !force, Date.now.timeIntervalSince(lastActivityUpdate) < 1 { return }

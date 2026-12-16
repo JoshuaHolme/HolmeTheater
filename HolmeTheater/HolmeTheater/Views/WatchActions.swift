@@ -291,10 +291,10 @@ struct WatchActions {
     ///
     /// - Parameter actions: The item's menu actions, from `actions(for:navigation:)`. Passed in so a row that
     ///   also shows them in a "more" menu builds them once.
-    static func peekSpec(for item: MediaItem, actions: ItemRowActions?, navigation: ItemNavigation) -> PeekAndPopSpec {
+    static func peekSpec(for item: MediaItem, actions: ItemRowActions?, navigation: ItemNavigation, webShows: WebShowSettings) -> PeekAndPopSpec {
         PeekAndPopSpec(
             menu: actions?.menuEntries(for: item) ?? [],
-            accessibilityLabel: item.accessibilityDescription,
+            accessibilityLabel: webShows.displayed(item).accessibilityDescription,
             onTap: { navigation.tap(item) },
             onOpen: { navigation.open(item) },
             peek: ItemPeek(item: item)

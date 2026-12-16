@@ -503,6 +503,7 @@ struct TVPlayerController: UIViewControllerRepresentable {
         private func showUpNext(_ next: MediaItem, over controller: AVPlayerViewController) {
             let host = UIHostingController(rootView: TVUpNextOverlay(
                 next: next,
+                webShows: session.webShows,
                 acceptanceDate: .now.addingTimeInterval(Self.upNextCountdown),
                 accept: { [weak self] in self?.acceptUpNext(next) },
                 reject: { [weak self] in self?.rejectUpNext() }

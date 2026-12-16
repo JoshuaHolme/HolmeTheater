@@ -121,7 +121,8 @@ struct PlayerView: View {
                 info: info,
                 service: appModel.service,
                 settings: appModel.playbackSettings,
-                queue: queue.isEmpty ? nil : .init(next: queue.indices.contains(queueIndex + 1) ? queue[queueIndex + 1] : nil)
+                queue: queue.isEmpty ? nil : .init(next: queue.indices.contains(queueIndex + 1) ? queue[queueIndex + 1] : nil),
+                webShows: appModel.webShows
             )
             session.originID = item.id
             session.onStop = onStop
