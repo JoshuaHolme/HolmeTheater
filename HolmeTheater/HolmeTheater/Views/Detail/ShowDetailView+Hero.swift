@@ -11,6 +11,11 @@ extension ShowDetailView {
     /// The backdrop, with the show's details stacked over its bottom-left corner.
     var hero: some View {
         VStack(alignment: .leading, spacing: Self.detailsSpacing) {
+            // Where the hero is too narrow for the artwork to sit in its corner, it's the first thing in the details.
+            if usesPosterArtwork, !showsCornerArtwork, let artworkURL = cornerArtworkURL {
+                inlineArtwork(artworkURL)
+            }
+
             // A season has the show's logo (or its name, if there is none), then its own name beneath.
             ShowLogo(item: current, fallbackTitle: isSeason || isEpisode ? (item.seriesTitle ?? item.title) : nil, maxSizeOverride: Self.logoSize)
 
@@ -24,7 +29,8 @@ extension ShowDetailView {
                     .font(.title2.bold())
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
                     .accessibilityAddTraits(.isHeader)
-                if let position = item.seasonEpisodeText {
+                // A web video has no place in a season; the status line under it says the day it was published.
+                if !isWebShow, let position = item.seasonEpisodeText {
                     Text(position)
                         .font(.callout)
                 }
@@ -241,18 +247,20 @@ extension ShowDetailView {
             // Where the hero is wide enough to leave room beside the details, the season's poster shows large and sharp
             // in the top corner, the same distance from the top and the side edge.
             .overlay(alignment: .topTrailing) {
-                if usesPosterArtwork, let artworkURL = cornerArtworkURL {
+                if usesPosterArtwork, showsCornerArtwork, let artworkURL = cornerArtworkURL {
                     GeometryReader { proxy in
-                        if proxy.size.width > Self.sharpPosterMinWidth {
+                        do {
                             CachedAsyncImage(url: artworkURL) { phase in
                                 if case .success(let image) = phase {
                                     image.resizable().scaledToFit()
                                 }
                             }
-                            // A season's tall poster is sized by its height, an episode's widescreen still by its width.
+                            // Fitted inside a box, so the picture's shape doesn't matter: a season's tall poster is limited by its
+                            // height, an episode's widescreen still (or a web show's wide artwork) by its width, and neither
+                            // can run past the hero's edge or reach over its details.
                             .frame(
-                                width: isEpisode ? proxy.size.width * Self.sharpStillFraction : nil,
-                                height: isEpisode ? nil : proxy.size.height * Self.sharpPosterFraction
+                                maxWidth: proxy.size.width * (isEpisode ? Self.sharpStillFraction : Self.sharpPosterMaxWidthFraction),
+                                maxHeight: proxy.size.height * Self.sharpPosterFraction
                             )
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                             .shadow(color: .black.opacity(0.5), radius: 20, y: 8)
@@ -367,8 +375,29 @@ extension ShowDetailView {
     /// How wide the hero has to be for a season's poster to show sharp beside its details.
     static let sharpPosterMinWidth: CGFloat = 700
 
+    /// Whether the hero is wide enough for the sharp artwork to sit in its top corner, beside the details. Narrower, it's
+    /// shown above them instead (see ``inlineArtwork(_:)``), so it's never missing or in the text's way.
+    var showsCornerArtwork: Bool { screenSize.width > Self.sharpPosterMinWidth }
+
+    /// A season's poster or an episode's still, small and sharp above the hero's title, for a narrow screen.
+    func inlineArtwork(_ url: URL) -> some View {
+        CachedAsyncImage(url: url) { phase in
+            if case .success(let image) = phase {
+                image.resizable().scaledToFit()
+            }
+        }
+        .frame(maxWidth: isEpisode ? 240 : 140, maxHeight: isEpisode ? 135 : 210, alignment: .leading)
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityHidden(true)
+    }
+
     /// How much of the hero's height a season's sharp poster fills.
     static let sharpPosterFraction: CGFloat = 0.6
+
+    /// The most of the hero's width a season's sharp poster fills, for artwork wider than a usual tall poster.
+    static let sharpPosterMaxWidthFraction: CGFloat = 0.33
 
     /// How much of the hero's width an episode's sharp still fills.
     static let sharpStillFraction: CGFloat = 0.33

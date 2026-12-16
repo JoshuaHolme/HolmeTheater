@@ -48,6 +48,9 @@ final class AppModel {
     /// How the user has set up the home screen.
     let homeSettings: HomeSettings
 
+    /// Which shows are web shows, shown as a feed of videos rather than seasons and episode numbers.
+    let webShows: WebShowSettings
+
     /// Which seasonal or holiday theme the app wears, if any.
     let themeSettings: ThemeSettings
 
@@ -89,6 +92,7 @@ final class AppModel {
     init(service: any MediaService) {
         let store = DownloadStore()
         self.homeSettings = HomeSettings()
+        self.webShows = WebShowSettings()
         self.themeSettings = ThemeSettings()
         self.playbackSettings = PlaybackSettings()
         self.support = SupportStore()
@@ -109,6 +113,7 @@ final class AppModel {
         self.state = state
         // A preview's changes stay out of the real settings.
         self.homeSettings = HomeSettings(defaults: UserDefaults(suiteName: "HomeSettingsPreviews") ?? .standard)
+        self.webShows = WebShowSettings(defaults: UserDefaults(suiteName: "WebShowSettingsPreviews") ?? .standard)
         self.themeSettings = ThemeSettings(defaults: UserDefaults(suiteName: "ThemeSettingsPreviews") ?? .standard)
         self.playbackSettings = PlaybackSettings.preview()
         self.support = SupportStore(defaults: UserDefaults(suiteName: "SupportPreviews") ?? .standard)

@@ -192,6 +192,24 @@ nonisolated protocol MediaService: Sendable {
     /// - Returns: A series' seasons, or a season's episodes in episode order. Empty for any other kind of item.
     func children(of item: MediaItem) async throws -> [MediaItem]
 
+    /// Fetches one page of the episodes of a show or season, newest first. For web shows, whose videos are listed by the day
+    /// they were published rather than by number.
+    ///
+    /// - Parameters:
+    ///   - series: A series (every season's episodes) or a season.
+    ///   - offset: The number of episodes already loaded; 0 for the first page.
+    ///   - limit: The maximum number of episodes to return.
+    ///   - newestFirst: Whether the most recently published come first, or the oldest.
+    /// - Returns: Up to `limit` episodes, by the day they were published. A page shorter than `limit` is the last one.
+    func episodes(of series: MediaItem, offset: Int, limit: Int, newestFirst: Bool) async throws -> [MediaItem]
+
+    /// Whether an item is somewhere inside a library, at any depth. For finding out which library a show is in.
+    ///
+    /// - Parameters:
+    ///   - itemID: The item's ID.
+    ///   - libraryID: The library's ID.
+    func isItem(_ itemID: String, inLibrary libraryID: String) async throws -> Bool
+
     // MARK: Playlists
 
     /// Fetches the signed-in user's playlists, for choosing where to add something.
@@ -420,6 +438,35 @@ extension MediaService {
     /// Services with nothing better to offer download what they'd stream.
     func downloadInfo(for item: MediaItem) async throws -> PlaybackInfo {
         try await playbackInfo(for: item, options: PlaybackOptions())
+    }
+}
+
+extension MediaService {
+    /// Services with no server of their own, such as the sample one, build the feed from the seasons.
+    func episodes(of series: MediaItem, offset: Int, limit: Int, newestFirst: Bool) async throws -> [MediaItem] {
+        try await episodesFromSeasons(of: series, offset: offset, limit: limit, newestFirst: newestFirst)
+    }
+
+    /// Services with no libraries of their own don't know where an item is.
+    func isItem(_ itemID: String, inLibrary libraryID: String) async throws -> Bool { false }
+
+    /// ``episodes(of:offset:limit:)`` worked out from the show's seasons: every season's episodes, newest first. Slower than
+    /// a server asked to sort them, as it needs every season, but it works wherever the seasons do, such as offline.
+    func episodesFromSeasons(of series: MediaItem, offset: Int, limit: Int, newestFirst: Bool) async throws -> [MediaItem] {
+        var all: [MediaItem] = []
+        if series.kind == .season {
+            all = try await children(of: series)
+        } else {
+            for season in try await children(of: series) {
+                all += try await children(of: season)
+            }
+        }
+        let sorted = all.sorted {
+            newestFirst
+                ? ($0.airDate ?? .distantPast) > ($1.airDate ?? .distantPast)
+                : ($0.airDate ?? .distantFuture) < ($1.airDate ?? .distantFuture)
+        }
+        return Array(sorted.dropFirst(offset).prefix(limit))
     }
 }
 

@@ -175,6 +175,22 @@ nonisolated struct OfflineFallbackMediaService: MediaService {
         return try await base.specialFeatures(of: item)
     }
 
+    func episodes(of series: MediaItem, offset: Int, limit: Int, newestFirst: Bool) async throws -> [MediaItem] {
+        // The server sorts and pages them. Without it (or if it fails), the downloaded seasons stand in.
+        if NetworkMonitor.shared.isOnline {
+            do {
+                return try await base.episodes(of: series, offset: offset, limit: limit, newestFirst: newestFirst)
+            } catch {
+                if error is CancellationError { throw error }
+            }
+        }
+        return try await episodesFromSeasons(of: series, offset: offset, limit: limit, newestFirst: newestFirst)
+    }
+
+    func isItem(_ itemID: String, inLibrary libraryID: String) async throws -> Bool {
+        try await base.isItem(itemID, inLibrary: libraryID)
+    }
+
     func children(of item: MediaItem) async throws -> [MediaItem] {
         try await serving {
             try await base.children(of: item)

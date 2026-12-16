@@ -60,6 +60,7 @@ extension ShowDetailView {
             favoriteButton
             addToPlaylistButton
             addToCollectionButton
+            webShowButton
             watchedButton
             DownloadToolbarButton(item: current, prompt: $watchState.downloadPrompt, expandsOnFocus: true)
                 .heroCircleButton()
@@ -122,7 +123,7 @@ extension ShowDetailView {
     @ToolbarContentBuilder
     var toolbarButtons: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            if showsSeasonLink || showsShowLink {
+            if showsSeasonLink || showsShowLink || canMarkWebShow {
                 Menu {
                     if showsSeasonLink, let seasonID = item.seasonID {
                         Button("Go to Season", systemImage: "rectangle.stack.fill") { openRelated(id: seasonID) }
@@ -130,11 +131,18 @@ extension ShowDetailView {
                     if showsShowLink, let seriesID = item.seriesID {
                         Button("Go to Show", systemImage: "tv") { openRelated(id: seriesID) }
                     }
+                    if canMarkWebShow {
+                        Toggle(
+                            "Web Show",
+                            systemImage: "play.rectangle.on.rectangle",
+                            isOn: Binding(get: { isMarkedWebShow }, set: { appModel.webShows.setMarked($0, showID: item.id) })
+                        )
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
                 .tint(.primary)
-                .accessibilityLabel("Go To")
+                .accessibilityLabel(canMarkWebShow ? "More" : "Go To")
             }
 
             Button {
@@ -200,6 +208,30 @@ extension ShowDetailView {
         }
         #endif
     }
+
+    /// Whether the user has marked the show as a web show on this device.
+    var isMarkedWebShow: Bool { appModel.webShows.isMarked(showID: item.id) }
+
+    /// Marks the show as a web show, or takes the mark off. A show the server has tagged stays one either way.
+    func toggleWebShow() {
+        appModel.webShows.setMarked(!isMarkedWebShow, showID: item.id)
+    }
+
+    #if os(tvOS)
+    /// Shows the show's videos as a feed, newest first, or as seasons. Only for a show the server hasn't tagged as one.
+    @ViewBuilder
+    var webShowButton: some View {
+        if canMarkWebShow {
+            FocusExpandingIconButton(
+                isMarkedWebShow ? "Show as Seasons" : "Show as Web Show",
+                systemImage: isMarkedWebShow ? "play.rectangle.on.rectangle.fill" : "play.rectangle.on.rectangle",
+                font: Self.heroIconFont,
+                iconColor: .white,
+                action: toggleWebShow
+            )
+        }
+    }
+    #endif
 
     /// Adds the show to the user's favorites, or takes it off.
     var favoriteButton: some View {
@@ -270,7 +302,8 @@ extension ShowDetailView {
             Button {
                 playingItem = episode
             } label: {
-                Label(isPlayableItem || compact ? episode.playButtonTitle(forShow: false) : episode.playButtonTitle(forShow: true), systemImage: "play.fill")
+                // A web show's Play button doesn't name a season and episode.
+                Label(isPlayableItem || compact || isWebShow ? episode.playButtonTitle(forShow: false) : episode.playButtonTitle(forShow: true), systemImage: "play.fill")
                     #if os(tvOS)
                     .font(.callout.weight(.semibold))
                     #else

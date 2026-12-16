@@ -82,7 +82,8 @@ extension JellyfinMediaService {
             releaseDate: dto.premiereDate,
             sortName: dto.sortName,
             lastPlayedDate: dto.userData?.lastPlayedDate,
-            playlistEntryID: dto.playlistItemID
+            playlistEntryID: dto.playlistItemID,
+            tags: kind == .series ? dto.tags : nil
         )
     }
 

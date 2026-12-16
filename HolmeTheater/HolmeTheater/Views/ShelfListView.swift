@@ -129,7 +129,7 @@ struct ShelfListView: View {
     /// each shows its number and air date instead of "Season 1 Episode 3".
     private func captionLines(for item: MediaItem) -> [String]? {
         guard case .episodes = destination, item.kind == .episode else { return nil }
-        return [item.title, item.episodeAirLine].compactMap { $0 }
+        return [item.title, appModel.webShows.displayed(item).episodeAirLine].compactMap { $0 }
     }
 
     /// The menu links to leave out: a list of a season's episodes is inside that season, and maybe the show.

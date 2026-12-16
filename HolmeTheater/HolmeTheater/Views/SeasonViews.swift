@@ -12,6 +12,10 @@ struct SeasonsSection: View {
     /// Changing this reloads the list, e.g. after a change on the server.
     var reloadID = 0
 
+    /// Whether the show is a web show: its seasons (usually one for each year) are listed newest first, and a lone season's
+    /// videos are shown as a feed, newest first, with no episode numbers.
+    var isWebShow = false
+
     /// Opens a season. The owner presents it, because a navigation destination can't live in the row itself, which
     /// sits in a lazy stack, where SwiftUI ignores destinations. The owner also has the only destination for items,
     /// since two on one screen can fight over a push.
@@ -22,6 +26,9 @@ struct SeasonsSection: View {
 
     /// The menu for each row, or nil for none.
     let actions: (MediaItem) -> ItemRowActions?
+
+    /// The menu for each video of a web show's only season.
+    var episodeActions: (MediaItem) -> ItemRowActions? = { _ in nil }
 
     @Environment(AppModel.self) private var appModel
 
@@ -34,11 +41,21 @@ struct SeasonsSection: View {
             // The seasons' posters load before the row shows, so they don't pop in.
             await ImageCache.shared.preload(children.prefix(6).compactMap(\.posterURL))
             return children
-        }, reloadID: reloadID, pullsToRefresh: false, placeholder: SkeletonShelf(cardCount: 4)) { children in
+        }, reloadID: reloadID, pullsToRefresh: false, placeholder: SkeletonShelf(cardCount: 4)) { loaded in
+            let children = ordered(loaded)
             VStack(alignment: .leading, spacing: Layout.shelfHeadingGap) {
                 if children.count == 1, let season = children.first {
                     // A show with a single season is a mini series: its episodes stand in for the one season.
-                    EpisodeShelf(season: season, reloadID: reloadID, omitting: [.show, .season], open: open, play: play)
+                    if isWebShow {
+                        WebEpisodesSection(
+                            series: season,
+                            reloadID: reloadID,
+                            navigation: ItemNavigation(open: open, play: play, playsOnTap: true),
+                            actions: episodeActions
+                        )
+                    } else {
+                        EpisodeShelf(season: season, reloadID: reloadID, omitting: [.show, .season], open: open, play: play)
+                    }
                 } else {
                     ShelfHeadingLink(title: "\(children.count) Seasons") { showsSeasonList = true }
                         .padding(.horizontal, Layout.contentInset)
@@ -47,6 +64,16 @@ struct SeasonsSection: View {
             }
         }
         .navigationDestination(isPresented: $showsSeasonList) { SeasonListView(series: item) }
+    }
+
+    /// A web show's seasons (usually one for each year) in the order the user chose, newest first unless set otherwise.
+    /// Specials (season 0) stay last either way. Any other show's keep the server's order.
+    private func ordered(_ seasons: [MediaItem]) -> [MediaItem] {
+        guard isWebShow else { return seasons }
+        let newestFirst = !appModel.webShows.oldestFirst
+        // Specials go after every numbered season, whichever way they run.
+        func rank(_ season: MediaItem) -> Int { (season.episodeNumber ?? 0) > 0 ? season.episodeNumber ?? 0 : (newestFirst ? -1 : Int.max) }
+        return seasons.sorted { newestFirst ? rank($0) > rank($1) : rank($0) < rank($1) }
     }
 
     /// A horizontally scrolling row of season posters. It pads its own ends, so it scrolls edge to edge.

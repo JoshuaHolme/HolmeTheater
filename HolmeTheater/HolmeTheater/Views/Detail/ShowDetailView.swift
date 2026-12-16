@@ -73,6 +73,9 @@ struct ShowDetailView: View {
     /// A favorite change the server hasn't confirmed yet, shown meanwhile.
     @State var favoriteOverride: Bool?
 
+    /// What the server said about whether this is a web show, for the cases that take a lookup (see `isWebShow`).
+    @State var webShowAnswer: Bool?
+
     @Environment(\.openURL) var openURL
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
 
@@ -121,6 +124,40 @@ struct ShowDetailView: View {
     /// trailer, description, cast), with nothing borrowed from its show.
     var current: MediaItem { refreshedItem ?? item }
 
+    /// The show this page is about, or an episode's or season's show. Nil for a movie.
+    var webShowSeriesID: String? {
+        switch item.kind {
+        case .series: item.id
+        case .season, .episode: item.seriesID
+        default: nil
+        }
+    }
+
+    /// Whether the show is a web show, which has its videos as a feed, newest first, with no seasons or episode numbers. See
+    /// ``WebShowSettings``. What's known at once is used; the rest waits for the server's answer, and is a usual show until then.
+    var isWebShow: Bool {
+        guard let seriesID = webShowSeriesID else { return false }
+        return appModel.webShows.immediateAnswer(seriesID: seriesID, series: item.kind == .series ? current : nil) ?? webShowAnswer ?? false
+    }
+
+    /// Whether the user may mark this show as a web show: it's a show, and the server hasn't already tagged it.
+    var canMarkWebShow: Bool { item.kind == .series && !current.hasWebShowTag }
+
+    /// How a web show's videos are opened and played: selecting one plays it.
+    var webNavigation: ItemNavigation {
+        ItemNavigation(open: { openedShow = $0 }, play: { playingItem = $0 }, playsOnTap: true)
+    }
+
+    /// Looks up whether this is a web show, when it takes asking the server, again whenever a mark changes.
+    private func resolveWebShow() async {
+        guard let seriesID = webShowSeriesID else { return }
+        webShowAnswer = await appModel.webShows.isWebShow(
+            seriesID: seriesID,
+            series: item.kind == .series ? current : nil,
+            service: appModel.service
+        )
+    }
+
     var body: some View {
         ScrollView {
             // On tvOS the same space between rows as on Home.
@@ -145,9 +182,24 @@ struct ShowDetailView: View {
                     // An episode or movie has no rows of episodes or seasons beneath it.
                 } else if isSeason {
                     // Already inside the season, so its episodes have no "Go to Season".
-                    EpisodeShelf(season: item, reloadID: reloadCount, omitting: [.season], focusesFirstUnwatched: true, open: { openedShow = $0 }, play: { playingItem = $0 })
+                    if isWebShow {
+                        // The season's videos, newest first.
+                        WebEpisodesSection(series: item, reloadID: reloadCount, navigation: webNavigation) {
+                            watchActions.actions(for: $0, navigation: webNavigation, omitting: [.season])
+                        }
+                    } else {
+                        EpisodeShelf(season: item, reloadID: reloadCount, omitting: [.season], focusesFirstUnwatched: true, open: { openedShow = $0 }, play: { playingItem = $0 })
+                    }
                 } else {
-                    SeasonsSection(item: item, reloadID: reloadCount, open: { openedShow = $0 }, play: { playingItem = $0 }) { watchActions.actions(for: $0) }
+                    SeasonsSection(
+                        item: item,
+                        reloadID: reloadCount,
+                        isWebShow: isWebShow,
+                        open: { openedShow = $0 },
+                        play: { playingItem = $0 },
+                        actions: { watchActions.actions(for: $0) },
+                        episodeActions: { watchActions.actions(for: $0, navigation: webNavigation, omitting: [.show, .season]) }
+                    )
                 }
 
                 if !specialFeatures.isEmpty {
@@ -234,6 +286,8 @@ struct ShowDetailView: View {
         }
         #endif
         .task(id: reloadCount) { await load() }
+        // Whether it's a web show, again if the user marks it or a library.
+        .task(id: "\(item.id)|\(appModel.webShows.revision)") { await resolveWebShow() }
         // How many seasons the show has, for whether an episode links to its season.
         .task {
             if isEpisode, let seriesID = item.seriesID {

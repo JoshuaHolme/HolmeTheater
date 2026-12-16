@@ -239,7 +239,7 @@ actor JellyfinMediaService: MediaService {
 
     /// Extra per-item fields requested beyond the defaults.
     static let itemFields: [ItemFields] = [
-        .overview, .primaryImageAspectRatio, .childCount, .recursiveItemCount, .genres, .studios, .dateCreated, .sortName
+        .overview, .primaryImageAspectRatio, .childCount, .recursiveItemCount, .genres, .studios, .dateCreated, .sortName, .tags
     ]
 
     /// Builds an SDK client for `url`, identifying this app and device to the server.

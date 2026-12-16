@@ -315,7 +315,9 @@ private struct TVUpNextCard: View {
 
     /// "Season 2, Episode 4", or what's known of it.
     private static func numberLine(for item: MediaItem) -> String? {
-        switch (item.seasonNumber, item.episodeNumber) {
+        // A web show's video has the day it was published instead.
+        if WebShowSettings.current?.hidesNumbers(of: item) == true { return item.publishedDateText }
+        return switch (item.seasonNumber, item.episodeNumber) {
         case let (season?, episode?): String(localized: "Season \(season), Episode \(episode)")
         case let (nil, episode?): String(localized: "Episode \(episode)")
         default: nil

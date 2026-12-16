@@ -29,6 +29,10 @@ struct UnfinishedDownloadRow: View {
             ArtworkView(url: item.rowArtworkURL, aspectRatio: item.hasWidescreenRowArtwork ? 16.0 / 9.0 : 2.0 / 3.0)
                 .frame(width: item.hasWidescreenRowArtwork ? DownloadRowArt.still : DownloadRowArt.poster)
                 .frame(width: DownloadRowArt.still)
+                // Whether it's a web show, so the line below can leave out its numbers.
+                .task(id: "\(item.seriesID ?? "")|\(appModel.webShows.revision)") {
+                    await appModel.webShows.resolve(item, service: appModel.service)
+                }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title)
@@ -36,10 +40,11 @@ struct UnfinishedDownloadRow: View {
                     .lineLimit(2)
                 // Every row has all four lines, empty where there's nothing to say, so the rows are the same height whether
                 // a download is waiting or moving, or a movie with no show's name.
-                Text(item.subtitle ?? " ")
+                let subtitle = appModel.webShows.subtitle(for: item)
+                Text(subtitle ?? " ")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .accessibilityHidden(item.subtitle == nil)
+                    .accessibilityHidden(subtitle == nil)
                 ProgressView(value: record.state == .downloading || record.state == .paused ? record.progress : 0)
                 Text(record.statusDescription)
                     .font(.caption)
@@ -111,6 +116,9 @@ struct SavedDownloadRow: View {
                     ArtworkView(url: item.rowArtworkURL, aspectRatio: item.hasWidescreenRowArtwork ? 16.0 / 9.0 : 2.0 / 3.0)
                         .frame(width: item.hasWidescreenRowArtwork ? DownloadRowArt.still : DownloadRowArt.poster)
                         .frame(width: DownloadRowArt.still)
+                        .task(id: "\(item.seriesID ?? "")|\(appModel.webShows.revision)") {
+                            await appModel.webShows.resolve(item, service: appModel.service)
+                        }
                         .overlay(alignment: .bottom) {
                             if let fraction = item.playedFraction {
                                 ProgressView(value: fraction)
@@ -151,7 +159,8 @@ struct SavedDownloadRow: View {
     }
 
     private func episodeTitle(_ item: MediaItem) -> String {
-        if let number = item.episodeNumber { "\(number). \(item.title)" } else { item.title }
+        // A web show's videos aren't numbered.
+        if let number = item.episodeNumber, !appModel.webShows.hidesNumbers(of: item) { "\(number). \(item.title)" } else { item.title }
     }
 
     private func detail(_ item: MediaItem) -> String {

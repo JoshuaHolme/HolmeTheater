@@ -37,6 +37,19 @@ struct LibrariesView: View {
                             }
                         }
                         .cardLinkStyle()
+                        .contextMenu {
+                            // Every show in a marked library is a web show: its videos as a feed, newest first.
+                            if library.kind == .tvShows, library.role == .library {
+                                Toggle(
+                                    "Web Shows",
+                                    systemImage: "play.rectangle.on.rectangle",
+                                    isOn: Binding(
+                                        get: { appModel.webShows.isMarked(libraryID: library.id) },
+                                        set: { appModel.webShows.setMarked($0, libraryID: library.id) }
+                                    )
+                                )
+                            }
+                        }
                     }
                 }
                 .padding()

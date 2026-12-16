@@ -429,6 +429,39 @@ extension JellyfinMediaService {
         }
     }
 
+    func episodes(of series: MediaItem, offset: Int, limit: Int, newestFirst: Bool) async throws -> [MediaItem] {
+        let (client, session) = try signedIn()
+        let request = Paths.getItems(parameters: .init(
+            userID: session.userID,
+            startIndex: offset,
+            limit: limit,
+            isRecursive: true,
+            sortOrder: [newestFirst ? .descending : .ascending],
+            parentID: series.id,
+            fields: Self.itemFields,
+            includeItemTypes: [.episode],
+            // The day each was published, then the name, so videos from the same day stay in a steady order.
+            sortBy: [.premiereDate, .sortName],
+            enableUserData: true
+        ))
+        return try await mapItems(send(request, with: client), client: client)
+    }
+
+    func isItem(_ itemID: String, inLibrary libraryID: String) async throws -> Bool {
+        let (client, session) = try signedIn()
+        let request = Paths.getItems(parameters: .init(
+            userID: session.userID,
+            limit: 1,
+            isRecursive: true,
+            parentID: libraryID,
+            enableUserData: false,
+            ids: [itemID],
+            enableTotalRecordCount: false,
+            enableImages: false
+        ))
+        return try await send(request, with: client).items?.isEmpty == false
+    }
+
     func nextEpisode(in series: MediaItem) async throws -> MediaItem? {
         let (client, session) = try signedIn()
 

@@ -127,6 +127,10 @@ struct AccountView: View {
                     TVSettingsRow(title: "Home Screen", showsChevron: true, systemImage: "house")
                 }
                 .buttonStyle(.card)
+                NavigationLink { WebShowSettingsView() } label: {
+                    TVSettingsRow(title: "Web Shows", showsChevron: true, systemImage: "play.rectangle.on.rectangle")
+                }
+                .buttonStyle(.card)
                 NavigationLink { ThemeSettingsView() } label: {
                     TVSettingsRow(title: "Themes", showsChevron: true, systemImage: "paintpalette")
                 }
@@ -183,6 +187,9 @@ struct AccountView: View {
         Section {
             NavigationLink { HomeSettingsView() } label: {
                 Label("Home Screen", systemImage: "house")
+            }
+            NavigationLink { WebShowSettingsView() } label: {
+                Label("Web Shows", systemImage: "play.rectangle.on.rectangle")
             }
             NavigationLink { ThemeSettingsView() } label: {
                 Label("Themes", systemImage: "paintpalette")

@@ -209,7 +209,7 @@ final class PlaybackSession {
             entry.extendedLanguageTag = "und"
             metadata.append(entry)
         }
-        add(.iTunesMetadataTrackSubTitle, item.subtitle)
+        add(.iTunesMetadataTrackSubTitle, WebShowSettings.current?.subtitle(for: item) ?? item.subtitle)
         add(.commonIdentifierDescription, item.overview)
         add(.quickTimeMetadataGenre, item.genres.first)
         #endif

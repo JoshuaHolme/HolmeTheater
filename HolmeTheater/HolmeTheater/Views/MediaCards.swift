@@ -68,7 +68,13 @@ struct ItemCaption: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// Nil in a peek, which has no app model; its caption then keeps the numbers.
+    @Environment(AppModel.self) private var appModel: AppModel?
+
     var body: some View {
+        // A web show's episodes have a date in place of their numbers.
+        // (A peek has no app model in its environment, so it asks the app's settings directly.)
+        let item = (appModel?.webShows ?? WebShowSettings.current)?.displayed(item) ?? item
         let lines = lines ?? item.captionLines
 
         VStack(alignment: .leading, spacing: 2) {
@@ -85,6 +91,11 @@ struct ItemCaption: View {
                     .font(.caption)
                     .accessibilityHidden(true)
             }
+        }
+        // Finds out whether this is a web show, so the lines above can leave the numbers out.
+        .task(id: "\(item.seriesID ?? "")|\(appModel?.webShows.revision ?? 0)") {
+            guard let appModel else { return }
+            await appModel.webShows.resolve(item, service: appModel.service)
         }
     }
 }
@@ -123,11 +134,16 @@ struct WatchedBadge: View {
 private struct WideCardStatus: View {
     let item: MediaItem
 
+    @Environment(AppModel.self) private var appModel: AppModel?
+
     /// The widest and tallest a logo gets.
     private static let logoMaxSize = CGSize(width: 170, height: 52)
 
     /// About how much room a logo takes up, whatever its shape. See ``NormalizedLogoLayout``.
     private static let logoArea: CGFloat = 4800
+
+    /// The item with a web show's numbers left out of its status line.
+    private var shown: MediaItem { appModel?.webShows.displayed(item) ?? item }
 
     /// The show an episode belongs to, or the title of anything else (a movie is its own "show").
     private var showName: String {
@@ -138,12 +154,12 @@ private struct WideCardStatus: View {
         VStack(alignment: .leading, spacing: 8) {
             showTitle
 
-            if item.gridStatusLine != nil || item.playedFraction != nil {
+            if shown.gridStatusLine != nil || item.playedFraction != nil {
                 HStack(spacing: 10) {
                     Image(systemName: "play.fill")
                         .accessibilityHidden(true)
 
-                    if let status = item.gridStatusLine {
+                    if let status = shown.gridStatusLine {
                         Text(status)
                             .lineLimit(1)
                     }
@@ -355,7 +371,10 @@ private struct NormalizedLogoLayout: SwiftUI.Layout {
 struct WideCard: View {
     let item: MediaItem
 
+    @Environment(AppModel.self) private var appModel: AppModel?
+
     var body: some View {
+        let shown = appModel?.webShows.displayed(item) ?? item
         VStack(alignment: .leading, spacing: Layout.captionGap) {
             ArtworkView(url: item.gridArtworkURL, aspectRatio: 16.0 / 9.0)
                 .overlay(alignment: .bottom) {
@@ -383,7 +402,7 @@ struct WideCard: View {
             ItemCaption(
                 item: item,
                 reservedLines: item.kind == .episode ? 2 : 3,
-                lines: item.kind == .episode ? [item.title, item.episodeAirLine].compactMap { $0 } : nil
+                lines: item.kind == .episode ? [item.title, shown.episodeAirLine].compactMap { $0 } : nil
             )
         }
         .contentShape(Rectangle())
