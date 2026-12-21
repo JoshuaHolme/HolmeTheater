@@ -39,21 +39,52 @@ nonisolated struct MockMediaService: MediaService {
     private static let movieLibrary = Library(id: "lib-movies", name: "Movies", kind: .movies)
     private static let showLibrary = Library(id: "lib-shows", name: "TV Shows", kind: .tvShows)
 
-    // The catalog is made up, and its artwork is drawn by ``MockArtwork``, so screens and App Store screenshots look
-    // real without showing anyone's actual films.
+    // The usual catalog is made up, and its artwork is drawn by ``MockArtwork``, so screens look real without showing
+    // anyone's actual films. Pass `-MockScreenshotCatalog YES` for the screenshot catalog instead: real public-domain
+    // and Creative Commons films, whose artwork is supplied with `-MockArtworkDirectory` (see `Screenshots/README.md`).
 
-    /// A movie or show in the made-up catalog.
-    private struct Title {
+    /// Whether this run uses the screenshot catalog.
+    static let usesScreenshotCatalog = UserDefaults.standard.bool(forKey: "MockScreenshotCatalog")
+
+    /// A movie or show in a catalog.
+    struct Title {
         let name: String
         let year: Int
         let genres: [String]
-        let rating: String
-        let score: Double
+        let rating: String?
+        let score: Double?
         let tagline: String
         let overview: String
+        // The screenshot catalog sets these; for the made-up one they're worked out from each title's place.
+        var runtime: TimeInterval? = nil
+        var progress: Double? = nil
+        var isPlayed = false
+        var technicalLine: String? = nil
+        var credits: [Credit]? = nil
     }
 
-    private static let movieTitles: [Title] = [
+    /// Someone in a screenshot catalog title's credits. `photo` names their picture in the supplied artwork, if any.
+    struct Credit {
+        let name: String
+        var role: MediaPerson.Role = .actor
+        var character: String? = nil
+        var photo: String? = nil
+    }
+
+    /// A show in a catalog, with its one season's episodes.
+    struct Show {
+        let title: Title
+        let network: String
+        let endYear: Int?
+        let episodes: [String]
+        var episodeRuntime: TimeInterval = 2640
+        var isEnded: Bool { endYear != nil }
+    }
+
+    private static let movieTitles = usesScreenshotCatalog ? screenshotMovies : madeUpMovies
+    private static let showTitles = usesScreenshotCatalog ? screenshotShows : madeUpShows
+
+    private static let madeUpMovies: [Title] = [
         Title(name: "Paper Lanterns", year: 2024, genres: ["Drama", "Romance"], rating: "PG-13", score: 7.8,
               tagline: "Some lights are only meant to be followed.",
               overview: "On the last night of a riverside festival, two strangers trade lanterns by mistake and spend the night trying to find each other again."),
@@ -92,37 +123,37 @@ nonisolated struct MockMediaService: MediaService {
               overview: "In a valley lit by a single ancient flame, an apprentice keeper must carry it across the mountains before winter falls.")
     ]
 
-    private static let showTitles: [(title: Title, network: String, isEnded: Bool, episodes: [String])] = [
-        (Title(name: "Northbound", year: 2022, genres: ["Drama"], rating: "TV-14", score: 8.2,
+    private static let madeUpShows: [Show] = [
+        Show(title: Title(name: "Northbound", year: 2022, genres: ["Drama"], rating: "TV-14", score: 8.2,
                tagline: "Keep going.",
                overview: "Strangers on an overnight train across the north discover that each of them is running from the same town."),
-         "Meridian", false,
-         ["Departure", "The Dining Car", "Snowbound", "Platform Nine", "Signals", "Border Crossing", "The Long Tunnel", "Arrivals"]),
-        (Title(name: "The Quiet Engine", year: 2021, genres: ["Sci-Fi", "Drama"], rating: "TV-14", score: 8.0,
+             network: "Meridian", endYear: nil,
+             episodes: ["Departure", "The Dining Car", "Snowbound", "Platform Nine", "Signals", "Border Crossing", "The Long Tunnel", "Arrivals"]),
+        Show(title: Title(name: "The Quiet Engine", year: 2021, genres: ["Sci-Fi", "Drama"], rating: "TV-14", score: 8.0,
                tagline: "It's listening.",
                overview: "A crew of engineers maintains a machine that keeps a city running, but nobody remembers who built it, or why it hums at night."),
-         "Harbor", true,
-         ["Maintenance", "Blueprints", "The Night Shift", "Resonance", "Override", "Silence", "Load Bearing", "Restart"]),
-        (Title(name: "Saltwater Kitchen", year: 2023, genres: ["Comedy"], rating: "TV-PG", score: 7.6,
+             network: "Harbor", endYear: 2023,
+             episodes: ["Maintenance", "Blueprints", "The Night Shift", "Resonance", "Override", "Silence", "Load Bearing", "Restart"]),
+        Show(title: Title(name: "Saltwater Kitchen", year: 2023, genres: ["Comedy"], rating: "TV-PG", score: 7.6,
                tagline: "Family recipe. Family drama.",
                overview: "A chef inherits her uncle's failing seafood shack and the eccentric staff who came with it."),
-         "Meridian", false,
-         ["Opening Night", "The Critic", "Catch of the Day", "Brunch", "Health Inspection", "Storm Season", "The Regulars", "Last Call"]),
-        (Title(name: "Hollow Pines", year: 2020, genres: ["Mystery", "Thriller"], rating: "TV-MA", score: 7.9,
+             network: "Meridian", endYear: nil,
+             episodes: ["Opening Night", "The Critic", "Catch of the Day", "Brunch", "Health Inspection", "Storm Season", "The Regulars", "Last Call"]),
+        Show(title: Title(name: "Hollow Pines", year: 2020, genres: ["Mystery", "Thriller"], rating: "TV-MA", score: 7.9,
                tagline: "Nobody leaves the woods the same.",
                overview: "When a hiker goes missing near a sleepy mountain town, a park ranger uncovers a pattern going back fifty years."),
-         "Lantern", true,
-         ["Trailhead", "The Search Party", "Ranger Station", "Old Growth", "Cold Case", "The Clearing", "Firewatch", "Hollow"]),
-        (Title(name: "Orbitals", year: 2024, genres: ["Sci-Fi", "Comedy"], rating: "TV-PG", score: 7.4,
+             network: "Lantern", endYear: 2022,
+             episodes: ["Trailhead", "The Search Party", "Ranger Station", "Old Growth", "Cold Case", "The Clearing", "Firewatch", "Hollow"]),
+        Show(title: Title(name: "Orbitals", year: 2024, genres: ["Sci-Fi", "Comedy"], rating: "TV-PG", score: 7.4,
                tagline: "Space is big. The station isn't.",
                overview: "The overworked staff of a budget space station keep things running between tourist rushes, meteor showers, and each other."),
-         "Harbor", false,
-         ["Launch Day", "Zero-G Brunch", "Inspection", "The Leak", "Shore Leave", "Solar Flare", "Docking", "Re-entry"]),
-        (Title(name: "The Understudies", year: 2023, genres: ["Comedy", "Drama"], rating: "TV-14", score: 7.7,
+             network: "Harbor", endYear: nil,
+             episodes: ["Launch Day", "Zero-G Brunch", "Inspection", "The Leak", "Shore Leave", "Solar Flare", "Docking", "Re-entry"]),
+        Show(title: Title(name: "The Understudies", year: 2023, genres: ["Comedy", "Drama"], rating: "TV-14", score: 7.7,
                tagline: "Waiting in the wings.",
                overview: "The backup cast of a struggling Broadway musical gets their big break when the leads come down with something mysterious."),
-         "Lantern", false,
-         ["Auditions", "Tech Week", "Previews", "The Lead Is Out", "Matinee", "Bad Reviews", "Closing Notice", "Curtain Call"])
+             network: "Lantern", endYear: nil,
+             episodes: ["Auditions", "Tech Week", "Previews", "The Lead Is Out", "Matinee", "Bad Reviews", "Closing Notice", "Curtain Call"])
     ]
 
     /// Made-up cast and crew, shared out across the catalog.
@@ -156,12 +187,29 @@ nonisolated struct MockMediaService: MediaService {
         return [crew] + cast
     }
 
-    /// Twelve movies; every fourth is partly watched and every fifth is finished.
+    /// A screenshot catalog title's real credits: only those the supplied artwork has a photo of, as a row of empty
+    /// circles looks unfinished in a screenshot.
+    private static func people(from credits: [Credit]) -> [MediaPerson] {
+        credits.compactMap { credit in
+            guard let photo = credit.photo.flatMap({ MockArtwork.suppliedURL(for: $0, .portrait) }) else { return nil }
+            return MediaPerson(
+                personID: "person-" + credit.name.lowercased().filter { $0.isLetter || $0.isNumber },
+                role: credit.role,
+                name: credit.name,
+                character: credit.character,
+                imageURL: photo
+            )
+        }
+    }
+
+    /// The movies. In the made-up catalog every fourth is partly watched and every fifth is finished; the screenshot
+    /// catalog says for each.
     private static let movies: [MediaItem] = movieTitles.enumerated().map { offset, title in
         let index = offset + 1
         let id = "movie-\(index)"
         let backdrop = MockArtwork.url(for: id, .backdrop)
-        let runtime = TimeInterval(5400 + index * 420)
+        let runtime = title.runtime ?? TimeInterval(5400 + index * 420)
+        let isScreenshot = usesScreenshotCatalog
         var item = MediaItem(
             id: id,
             title: title.name,
@@ -172,24 +220,24 @@ nonisolated struct MockMediaService: MediaService {
             posterURL: MockArtwork.url(for: id, .poster),
             backdropURL: backdrop,
             thumbnailURL: backdrop,
-            playedFraction: index % 4 == 0 ? 0.4 : nil,
-            isPlayed: index % 5 == 0,
+            playedFraction: isScreenshot ? title.progress : (index % 4 == 0 ? 0.4 : nil),
+            isPlayed: isScreenshot ? title.isPlayed : index % 5 == 0,
             seriesTitle: nil,
             seasonNumber: nil,
             episodeNumber: nil,
             genres: title.genres,
             officialRating: title.rating,
             communityRating: title.score,
-            criticRating: Double(60 + (index * 7) % 38),
-            technicalLine: index % 3 == 0 ? "4K · Dolby Vision · Dolby Atmos" : "HD · 5.1",
+            criticRating: isScreenshot ? nil : Double(60 + (index * 7) % 38),
+            technicalLine: title.technicalLine ?? (index % 3 == 0 ? "4K · Dolby Vision · Dolby Atmos" : "HD · 5.1"),
             tagline: title.tagline,
-            people: people(for: index)
+            people: title.credits.map(people(from:)) ?? people(for: index)
         )
         item.chapters = (0..<6).map { chapter in
             MediaChapter(
                 name: chapter == 0 ? "Opening" : "Chapter \(chapter + 1)",
                 start: runtime / 6 * Double(chapter),
-                imageURL: MockArtwork.url(for: "\(id)-chapter-\(chapter)", .still)
+                imageURL: isScreenshot ? backdrop : MockArtwork.url(for: "\(id)-chapter-\(chapter)", .still)
             )
         }
         return item
@@ -220,9 +268,9 @@ nonisolated struct MockMediaService: MediaService {
             officialRating: show.title.rating,
             communityRating: show.title.score,
             status: show.isEnded ? "Ended" : "Continuing",
-            endYear: show.isEnded ? show.title.year + 2 : nil,
+            endYear: show.endYear,
             tagline: show.title.tagline,
-            people: people(for: index + 12, creator: true),
+            people: show.title.credits.map(people(from:)) ?? people(for: index + 12, creator: true),
             // An empty list rather than none: the server answered, and there are no tags.
             tags: []
         )
@@ -250,10 +298,12 @@ nonisolated struct MockMediaService: MediaService {
         )
     }
 
-    /// Eight episodes, all in the series' one season.
+    /// The series' episodes, all in its one season: one for each name in the catalog, or eight if it has none.
+    /// The first two are watched and the third is partly watched.
     private static func episodes(of series: MediaItem) -> [MediaItem] {
-        let names = showTitles.first { $0.title.name == series.title }?.episodes ?? []
-        return (1...8).map { number in
+        let show = showTitles.first { $0.title.name == series.title }
+        let names = show?.episodes ?? []
+        return (1...(names.isEmpty ? 8 : names.count)).map { number in
             let id = "\(series.id)-s1e\(number)"
             return MediaItem(
                 id: id,
@@ -261,10 +311,13 @@ nonisolated struct MockMediaService: MediaService {
                 kind: .episode,
                 overview: "Episode \(number) of \(series.title). \(series.overview ?? "")",
                 year: series.year,
-                runtime: 2640,
+                runtime: show?.episodeRuntime ?? 2640,
                 posterURL: series.posterURL,
                 backdropURL: series.backdropURL,
-                thumbnailURL: MockArtwork.url(for: id, .still),
+                // A screenshot catalog episode without its own still uses the show's backdrop, not a drawn one.
+                thumbnailURL: usesScreenshotCatalog
+                    ? MockArtwork.suppliedURL(for: id, .still) ?? series.backdropURL
+                    : MockArtwork.url(for: id, .still),
                 playedFraction: number == 3 ? 0.6 : nil,
                 isPlayed: number < 3,
                 seriesTitle: series.title,
@@ -422,7 +475,11 @@ nonisolated struct MockMediaService: MediaService {
 
     func similarItems(to item: MediaItem) async throws -> [MediaItem] {
         try await simulateLatency()
-        return []
+        // Only the screenshot catalog fills this in, so its detail pages have a More Like This row.
+        guard Self.usesScreenshotCatalog else { return [] }
+        return (Self.movies + Self.shows).filter { other in
+            other.id != item.id && !Set(other.genres).isDisjoint(with: item.genres)
+        }
     }
 
     func specialFeatures(of item: MediaItem) async throws -> [MediaItem] {
@@ -468,14 +525,17 @@ nonisolated struct MockMediaService: MediaService {
 
     func genres() async throws -> [Genre] {
         try await simulateLatency()
-        return ["Comedy", "Drama", "Horror", "Sci-Fi"].map {
-            Genre(id: "genre-\($0)", name: $0, imageURL: nil)
-        }
+        // The screenshot catalog's own genres, those with a few titles, so each one's artwork differs.
+        let names = Self.usesScreenshotCatalog
+            ? ["Animation", "Horror", "Sci-Fi", "Comedy", "Crime", "Drama", "Fantasy", "Adventure"]
+            : ["Comedy", "Drama", "Horror", "Sci-Fi"]
+        return names.map { Genre(id: "genre-\($0)", name: $0, imageURL: nil) }
     }
 
     func items(in genre: Genre) async throws -> [MediaItem] {
         try await simulateLatency()
-        return Self.movies + Self.shows
+        guard Self.usesScreenshotCatalog else { return Self.movies + Self.shows }
+        return (Self.movies + Self.shows).filter { $0.genres.contains(genre.name) }
     }
 
     // MARK: Playback

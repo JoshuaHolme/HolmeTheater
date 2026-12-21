@@ -44,10 +44,25 @@ nonisolated enum MockArtwork {
     /// Where the artwork is saved.
     private static let directory = URL.cachesDirectory.appending(path: "MockArtwork", directoryHint: .isDirectory)
 
-    /// The artwork for `name` in `shape`, drawing and saving it first if it isn't there yet.
+    /// A folder of real pictures to use in place of drawn ones, each named `<name>-<shape>.jpg`, as given by the
+    /// `-MockArtworkDirectory <path>` launch argument. Used for App Store screenshots: a simulator can read a folder on
+    /// the Mac, so the pictures never have to be in the app.
+    private static let suppliedDirectory: URL? = UserDefaults.standard.string(forKey: "MockArtworkDirectory")
+        .map { URL(filePath: $0, directoryHint: .isDirectory) }
+
+    /// The supplied picture for `name` in `shape`, if there's a folder of them and it has one.
+    static func suppliedURL(for name: String, _ shape: Shape) -> URL? {
+        guard let url = suppliedDirectory?.appending(path: "\(name)-\(shape).jpg"),
+              FileManager.default.fileExists(atPath: url.path()) else { return nil }
+        return url
+    }
+
+    /// The artwork for `name` in `shape`: the supplied picture if there is one, else a drawn one, drawn and saved
+    /// first if it isn't there yet.
     ///
-    /// - Returns: A `file:` URL to the PNG, or `nil` if it couldn't be saved.
+    /// - Returns: A `file:` URL to the picture, or `nil` if it couldn't be saved.
     static func url(for name: String, _ shape: Shape) -> URL? {
+        if let supplied = suppliedURL(for: name, shape) { return supplied }
         let url = directory.appending(path: "\(name)-\(shape).png")
         if FileManager.default.fileExists(atPath: url.path()) { return url }
         guard let image = draw(seed: stableHash(name), shape: shape) else { return nil }
