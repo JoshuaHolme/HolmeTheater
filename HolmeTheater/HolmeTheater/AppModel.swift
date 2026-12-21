@@ -73,6 +73,10 @@ final class AppModel {
 
     @ObservationIgnored private let sessionStore: any SessionStore
 
+    /// Whether the sign-in screen looks for servers on the local network. Off for canned data and previews, which have
+    /// no servers to find and shouldn't touch the network or ask for local network access.
+    @ObservationIgnored private let discoversServers: Bool
+
     /// Whether ``launch(watchingPurchases:)`` has run. Every window calls it as it appears.
     @ObservationIgnored private var hasLaunched = false
     @ObservationIgnored private var timeChanges: Task<Void, Never>?
@@ -99,6 +103,7 @@ final class AppModel {
         self.service = OfflineFallbackMediaService(base: service, store: store)
         self.downloads = DownloadManager(service: service, store: store)
         self.sessionStore = KeychainSessionStore(keychain: KeychainStore(service: Self.keychainNamespace(for: service)))
+        self.discoversServers = !(service is MockMediaService)
         downloads.webShows = webShows
     }
 
@@ -119,6 +124,7 @@ final class AppModel {
         self.playbackSettings = PlaybackSettings.preview()
         self.support = SupportStore(defaults: UserDefaults(suiteName: "SupportPreviews") ?? .standard)
         self.sessionStore = sessionStore
+        self.discoversServers = false
         playbackSettings.scope = cacheScope
         downloads.webShows = webShows
     }
@@ -207,6 +213,12 @@ final class AppModel {
     /// Checks that `address` is a reachable Jellyfin server. Call before signing in.
     func connect(to address: String) async throws -> ServerInfo {
         try await service.connect(to: address)
+    }
+
+    /// Jellyfin servers on the local network, each as it answers. Finishes after a few seconds.
+    func discoverServers() -> AsyncStream<DiscoveredServer> {
+        guard discoversServers else { return AsyncStream { $0.finish() } }
+        return ServerDiscovery.servers()
     }
 
     /// Signs in with a username and password, then persists the session.

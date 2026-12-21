@@ -11,8 +11,15 @@ import SwiftUI
 struct SignInView: View {
     @Environment(AppModel.self) private var appModel
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var address = ""
+
+    /// Servers that answered on the local network, in the order they answered.
+    @State private var discovered: [DiscoveredServer] = []
+    @State private var isDiscovering = false
+    /// Bumped to search the network again.
+    @State private var discoverySearch = 0
 
     /// The server the address was last checked against; cleared when the address changes. Connecting is part of
     /// signing in, so the user never has to do it as a step of its own.
@@ -31,6 +38,10 @@ struct SignInView: View {
     /// The server's own look for this screen, if it has set one up. Cleared when the address changes.
     @State private var branding: ServerBranding?
 
+    /// The server's splash screen, once it's loaded. The form only takes on the look for showing over a picture when
+    /// there is one, so a splash screen that's slow or fails to load leaves the form as it normally is.
+    @State private var splash: Image?
+
     /// How the user is signing in.
     private enum Method { case password, quickConnect }
 
@@ -48,6 +59,8 @@ struct SignInView: View {
     /// The iPhone and iPad layout: a grouped form.
     private var iosForm: some View {
             Form {
+                discoveredSection
+
                 Section {
                     TextField("Server address", text: $address)
                         #if os(iOS)
@@ -58,14 +71,7 @@ struct SignInView: View {
                         .textContentType(.URL)
                         .submitLabel(.next)
                         // Looks the server up now, so its branding shows before anything is typed into the form.
-                        .onSubmit {
-                            Task {
-                                isWorking = true
-                                errorMessage = nil
-                                _ = await connectIfNeeded()
-                                isWorking = false
-                            }
-                        }
+                        .onSubmit { connectNow() }
                 } header: {
                     Text("Server")
                 } footer: {
@@ -102,6 +108,46 @@ struct SignInView: View {
                     }
                 }
             }
+            // Pulling down searches the network again, for a server that was off or not yet allowed to be found.
+            .refreshable { await discoverServers() }
+    }
+
+    /// Servers that answered on the local network, to pick instead of typing an address. Only there while searching
+    /// or once something's been found, so a server elsewhere doesn't come with an empty list above it.
+    @ViewBuilder
+    private var discoveredSection: some View {
+        if !discovered.isEmpty || isDiscovering {
+            Section("Servers on This Network") {
+                ForEach(discovered) { server in
+                    Button { choose(server) } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(server.name)
+                                    .foregroundStyle(.primary)
+                                Text(server.displayAddress)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if isChosen(server) {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(.tint)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .contentShape(.rect)
+                    }
+                    .accessibilityAddTraits(isChosen(server) ? .isSelected : [])
+                }
+                if isDiscovering && discovered.isEmpty {
+                    HStack(spacing: 12) {
+                        ProgressView()
+                        Text("Looking for servers…")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
     }
 
     var body: some View {
@@ -114,26 +160,43 @@ struct SignInView: View {
                 #endif
             }
             .navigationTitle("Sign In")
-            // The server's splash screen behind the form, dimmed so the form stays readable.
+            // The server's splash screen behind the form, dimmed so the form stays readable. Only once the picture
+            // has loaded: until then, the form keeps its own background and look, rather than going dark over nothing.
             #if os(iOS)
-            .scrollContentBackground(branding?.splashscreenURL == nil ? .automatic : .hidden)
+            .scrollContentBackground(splash == nil ? .automatic : .hidden)
             #endif
             .background {
-                if let url = branding?.splashscreenURL {
-                    CachedAsyncImage(url: url) { phase in
-                        if case .success(let image) = phase {
-                            image.resizable().scaledToFill()
+                if let splash {
+                    // Filling, a picture is larger than the screen on one side. Laid out by itself it would take that
+                    // larger size, off center and past the edges; over a view the screen's size, it's centered on the
+                    // screen and the overflow is clipped.
+                    Color.clear
+                        .overlay {
+                            splash
+                                .resizable()
+                                .scaledToFill()
                         }
-                    }
-                    .overlay(.black.opacity(0.45))
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                        .clipped()
+                        .overlay(.black.opacity(0.45))
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
             }
             // Over a picture the form's text needs the light-on-dark look to stay readable.
-            .environment(\.colorScheme, branding?.splashscreenURL == nil ? colorScheme : .dark)
+            .environment(\.colorScheme, splash == nil ? colorScheme : .dark)
             .animation(.easeInOut, value: branding)
+            .animation(.easeInOut, value: splash != nil)
+            .task(id: branding?.splashscreenURL) {
+                guard let url = branding?.splashscreenURL else {
+                    splash = nil
+                    return
+                }
+                let image = await ImageCache.shared.image(for: url)
+                // The address changed while it loaded, so the picture belongs to the old server.
+                guard !Task.isCancelled else { return }
+                splash = image.map { Image(platformImage: $0) }
+            }
             // Once typing stops, looks the server up, so its branding is there without pressing anything. A failure
             // isn't shown: the address may only be half typed, and signing in will report it.
             .task(id: address) {
@@ -141,6 +204,12 @@ struct SignInView: View {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled else { return }
                 _ = await connectIfNeeded(reportsErrors: false)
+            }
+            .task(id: discoverySearch) { await discoverServers() }
+            // The first search runs while the system is asking for local network access, so it finds nothing until
+            // that's allowed. Coming back from the question (or from Settings) tries again.
+            .onChange(of: scenePhase) {
+                if scenePhase == .active, discovered.isEmpty, !isDiscovering { discoverySearch += 1 }
             }
             .onChange(of: address) {
                 // A different address means a different server; start over.
@@ -183,19 +252,14 @@ struct SignInView: View {
                     tvAddressNote
                 }
 
+                tvDiscoveredServers
+
                 TextField("Server address", text: $address)
                     .autocorrectionDisabled()
                     .textContentType(.URL)
                     .submitLabel(.next)
                     // Looks the server up now, so its branding shows before anything else is typed.
-                    .onSubmit {
-                        Task {
-                            isWorking = true
-                            errorMessage = nil
-                            _ = await connectIfNeeded()
-                            isWorking = false
-                        }
-                    }
+                    .onSubmit { connectNow() }
 
                 tvQuickConnect
 
@@ -235,6 +299,40 @@ struct SignInView: View {
             .padding(.vertical, 60)
         }
         .scrollClipDisabled()
+    }
+
+    /// Servers that answered on the local network, as buttons to pick one with instead of typing its address.
+    @ViewBuilder
+    private var tvDiscoveredServers: some View {
+        if !discovered.isEmpty {
+            VStack(spacing: 16) {
+                ForEach(discovered) { server in
+                    Button { choose(server) } label: {
+                        HStack {
+                            Text(server.name)
+                                .font(.headline)
+                            Spacer()
+                            Text(server.displayAddress)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                            if isChosen(server) {
+                                Image(systemName: "checkmark")
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .accessibilityAddTraits(isChosen(server) ? .isSelected : [])
+                }
+            }
+        } else if isDiscovering {
+            HStack(spacing: 16) {
+                ProgressView()
+                Text("Looking for servers on this network…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     /// The hint under the heading: how to type the address, or a warning if the connection isn't encrypted.
@@ -328,6 +426,47 @@ struct SignInView: View {
         }
     }
 
+    /// Whether `server` is the one the address field points at.
+    private func isChosen(_ server: DiscoveredServer) -> Bool {
+        trimmedAddress == server.address.absoluteString
+    }
+
+    /// Fills in a found server's address and connects to it, so its name and branding show straight away.
+    private func choose(_ server: DiscoveredServer) {
+        address = server.address.absoluteString
+        connectNow()
+    }
+
+    /// Connects to the address as it is now, showing any error. For when the user has said they're done with it.
+    private func connectNow() {
+        Task {
+            isWorking = true
+            errorMessage = nil
+            _ = await connectIfNeeded()
+            isWorking = false
+        }
+    }
+
+    /// Searches the local network, showing each server as it answers. Ones that don't answer this time are dropped
+    /// once the search ends.
+    ///
+    /// A server can come more than once, when a better address for it turns up; it replaces the earlier one in place,
+    /// so each server has one row.
+    private func discoverServers() async {
+        guard !isDiscovering else { return }
+        isDiscovering = true
+        var found: [DiscoveredServer] = []
+        for await server in appModel.discoverServers() {
+            found.replaceOrAppend(server)
+            discovered.replaceOrAppend(server)
+        }
+        // Cancelled when the screen goes away; nothing left to update then.
+        if !Task.isCancelled {
+            discovered = found
+        }
+        isDiscovering = false
+    }
+
     /// Connects to the typed address if that hasn't been done, then signs in with `method`. If the only connection that
     /// worked is unencrypted and the user didn't ask for that by typing `http://`, asks first, before anything is sent.
     private func signIn(using method: Method) async {
@@ -402,4 +541,15 @@ struct SignInView: View {
 #Preview {
     SignInView()
         .environment(AppModel.preview(signedIn: false))
+}
+
+private extension [DiscoveredServer] {
+    /// Puts `server` in place of the one with its ID, or at the end if there isn't one.
+    mutating func replaceOrAppend(_ server: DiscoveredServer) {
+        if let index = firstIndex(where: { $0.id == server.id }) {
+            self[index] = server
+        } else {
+            append(server)
+        }
+    }
 }

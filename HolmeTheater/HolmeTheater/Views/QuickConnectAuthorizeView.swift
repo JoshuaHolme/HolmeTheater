@@ -172,6 +172,8 @@ private struct CodeBoxes: View {
         // the field itself, so on tvOS there are no boxes: just the field, with the code centered in it.
         TextField("Enter Code", text: digits)
             .focused($isFocused)
+            // Codes are only digits, so the keyboard is only digits, which is far fewer stops for the remote.
+            .keyboardType(.numberPad)
             .autocorrectionDisabled()
             .multilineTextAlignment(.center)
         #else
