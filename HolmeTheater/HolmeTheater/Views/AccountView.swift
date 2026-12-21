@@ -119,7 +119,7 @@ struct AccountView: View {
                     TVSettingsRow(title: "Autoplay Next Episode", value: appModel.playbackSettings.autoPlaysNext ? "On" : "Off")
                 }
                 .buttonStyle(.card)
-                caption("When an episode ends, the next one starts by itself after a short countdown. Turn this off to stop at the end instead, with no \"Up Next\" card.")
+                caption("When an episode ends, the next one starts by itself. Turn this off to stop at the end instead, with no \"Up Next\" card.")
             }
 
             VStack(alignment: .leading, spacing: 16) {
@@ -181,7 +181,7 @@ struct AccountView: View {
                 set: { appModel.playbackSettings.autoPlaysNext = $0 }
             ))
         } footer: {
-            Text("When an episode ends, the next one starts by itself after a short countdown. Turn this off to stop at the end instead, with no \"Up Next\" card.")
+            Text("When an episode ends, the next one starts by itself. Turn this off to stop at the end instead, with no \"Up Next\" card.")
         }
 
         Section {

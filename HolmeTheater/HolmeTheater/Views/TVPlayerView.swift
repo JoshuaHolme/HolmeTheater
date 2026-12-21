@@ -65,7 +65,6 @@ struct TVPlayerController: UIViewControllerRepresentable {
         private var timeObserver: Any?
         private var endObserver: NSObjectProtocol?
         private var artworkTask: Task<Void, Never>?
-        private var upNextTask: Task<Void, Never>?
 
         /// The marked stretch the Skip button is showing for, if any.
         private var shownSegment: MediaSegment?
@@ -77,9 +76,6 @@ struct TVPlayerController: UIViewControllerRepresentable {
         private weak var upNextHost: UIViewController?
         private var upNextShownAt: Date?
         private var isShowingUpNext = false
-
-        /// How long the card counts down before it plays the next episode.
-        private static let upNextCountdown: TimeInterval = 15
 
         private struct MenuSignature: Hashable {
             var subtitleIndex: Int?
@@ -108,7 +104,6 @@ struct TVPlayerController: UIViewControllerRepresentable {
             if let timeObserver { session.player.removeTimeObserver(timeObserver) }
             if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
             artworkTask?.cancel()
-            upNextTask?.cancel()
             castTask?.cancel()
         }
 
@@ -479,17 +474,16 @@ struct TVPlayerController: UIViewControllerRepresentable {
 
         // MARK: Up Next
 
-        /// Puts the Up Next card over the picture from the credits on (where the server says they start, if it does, else 45
-        /// seconds before the end, so the countdown has time to run; never later than 10 seconds from the end), and takes it
-        /// away if the position moves back before them. It's the app's own card, shown over a player that keeps playing, since
-        /// the system's proposal fades the picture out and pauses it when it's turned down.
+        /// Puts the Up Next card over the picture when Jellyfin's web app would (see ``UpNextTiming``), and takes it away if the
+        /// position moves back before then. It's the app's own card, shown over a player that keeps playing, since the
+        /// system's proposal fades the picture out and pauses it when it's turned down. The card only offers the next
+        /// episode: that starts when this one ends (`itemFinished`), or when the viewer chooses Play.
         private func updateUpNext(at seconds: TimeInterval) {
             guard let controller, let next = session.nextEpisode,
-                  let duration = session.player.currentItem?.duration.seconds, duration.isFinite, duration > 60 else { return }
+                  let duration = session.player.currentItem?.duration.seconds, duration.isFinite, duration > 0 else { return }
 
-            let outroStart = session.segments.last { $0.kind == .outro }?.start
             let isDue = !session.autoPlayCancelled
-                && UpNextTiming.isShowing(position: seconds, duration: duration, outroStart: outroStart)
+                && UpNextTiming.isShowing(position: seconds, duration: duration, segments: session.segments, wasShowing: isShowingUpNext)
 
             if isDue, !isShowingUpNext, controller.presentedViewController == nil {
                 showUpNext(next, over: controller)
@@ -501,10 +495,16 @@ struct TVPlayerController: UIViewControllerRepresentable {
         }
 
         private func showUpNext(_ next: MediaItem, over controller: AVPlayerViewController) {
+            let player = session.player
             let host = UIHostingController(rootView: TVUpNextOverlay(
                 next: next,
                 webShows: session.webShows,
-                acceptanceDate: .now.addingTimeInterval(Self.upNextCountdown),
+                // The time left in this episode, which is when the next one starts.
+                remaining: { [weak player] in
+                    guard let item = player?.currentItem else { return 0 }
+                    let left = item.duration.seconds - item.currentTime().seconds
+                    return left.isFinite ? max(0, left) : 0
+                },
                 accept: { [weak self] in self?.acceptUpNext(next) },
                 reject: { [weak self] in self?.rejectUpNext() }
             ))
@@ -515,18 +515,10 @@ struct TVPlayerController: UIViewControllerRepresentable {
             upNextShownAt = .now
             isShowingUpNext = true
             controller.present(host, animated: true)
-
-            upNextTask?.cancel()
-            upNextTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(Self.upNextCountdown))
-                guard !Task.isCancelled else { return }
-                self?.acceptUpNext(next)
-            }
         }
 
         /// Takes the card away and leaves the picture as it is.
         private func hideUpNext(animated: Bool = true) {
-            upNextTask?.cancel()
             isShowingUpNext = false
             upNextHost?.dismiss(animated: animated)
             upNextHost = nil

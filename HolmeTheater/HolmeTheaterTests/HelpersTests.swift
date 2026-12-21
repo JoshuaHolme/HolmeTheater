@@ -125,23 +125,37 @@ struct CarouselMathTests {
 }
 
 struct UpNextTimingTests {
-    @Test func usesTheOutroWhenItIsInTheSecondHalf() {
-        #expect(UpNextTiming.appearance(duration: 1000, outroStart: 900) == 900)
+    private func credits(at start: TimeInterval) -> [MediaSegment] {
+        [MediaSegment(kind: .outro, start: start, end: start + 60)]
     }
 
-    @Test func ignoresAnOutroInTheFirstHalf() {
-        // Falls back to 45s before the end.
-        #expect(UpNextTiming.appearance(duration: 1000, outroStart: 100) == 955)
+    @Test func usesMarkedCreditsFirst() {
+        #expect(UpNextTiming.appearance(duration: 1300, segments: credits(at: 1150)) == 1150)
+        // Even for a short episode.
+        #expect(UpNextTiming.appearance(duration: 9 * 60, segments: credits(at: 480)) == 480)
     }
 
-    @Test func neverLaterThanTenSecondsBeforeTheEnd() {
-        #expect(UpNextTiming.appearance(duration: 1000, outroStart: 999) == 990)
+    @Test func ignoresCreditsMarkedInTheFirstHalf() {
+        #expect(UpNextTiming.appearance(duration: 1300, segments: credits(at: 100)) == 1270)
     }
 
-    @Test func isShowingOnlyWithinTheWindow() {
-        #expect(!UpNextTiming.isShowing(position: 100, duration: 1000, outroStart: 900))
-        #expect(UpNextTiming.isShowing(position: 950, duration: 1000, outroStart: 900))
-        #expect(!UpNextTiming.isShowing(position: 30, duration: 40, outroStart: nil)) // too short to offer
+    @Test func withoutCreditsTheLeadGrowsWithTheRuntimeAsOnTheWeb() {
+        #expect(UpNextTiming.appearance(duration: 22 * 60, segments: []) == TimeInterval(22 * 60 - 30))
+        #expect(UpNextTiming.appearance(duration: 42 * 60, segments: []) == TimeInterval(42 * 60 - 35))
+        #expect(UpNextTiming.appearance(duration: 55 * 60, segments: []) == TimeInterval(55 * 60 - 40))
+        #expect(UpNextTiming.appearance(duration: 9 * 60, segments: []) == nil)
+    }
+
+    @Test func doesNotComeUpInTheLastTwentySecondsButStaysOnceUp() {
+        let duration: TimeInterval = 1300
+        #expect(!UpNextTiming.isShowing(position: 1200, duration: duration, segments: [], wasShowing: false))
+        #expect(UpNextTiming.isShowing(position: 1275, duration: duration, segments: [], wasShowing: false))
+        #expect(!UpNextTiming.isShowing(position: 1290, duration: duration, segments: [], wasShowing: false))
+        #expect(UpNextTiming.isShowing(position: 1290, duration: duration, segments: [], wasShowing: true))
+        // In marked credits, it comes up however little is left.
+        #expect(UpNextTiming.isShowing(position: 1290, duration: duration, segments: credits(at: 1150), wasShowing: false))
+        // Moved back before it: gone.
+        #expect(!UpNextTiming.isShowing(position: 1000, duration: duration, segments: [], wasShowing: true))
     }
 }
 

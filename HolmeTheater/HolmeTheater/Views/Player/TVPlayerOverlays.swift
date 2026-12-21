@@ -237,13 +237,13 @@ private struct TVCastButtonStyle: ButtonStyle {
     }
 }
 
-/// The card offering the next episode as this one ends: its still, number and title, a countdown to starting it, and
-/// buttons to play it at once or stay.
+/// The card offering the next episode as this one ends: its still, number and title, a countdown to the end of this one,
+/// when the next starts, and buttons to play it at once or stay.
 private struct TVUpNextCard: View {
     let next: MediaItem
     let webShows: WebShowSettings?
-    /// When the system starts the episode by itself, if the viewer does nothing.
-    let acceptanceDate: Date?
+    /// The time left in this episode, after which the next starts by itself, if the viewer does nothing.
+    let remaining: (() -> TimeInterval)?
     let accept: () -> Void
     let reject: () -> Void
 
@@ -296,9 +296,9 @@ private struct TVUpNextCard: View {
 
                 Spacer(minLength: 0)
 
-                if let acceptanceDate {
-                    TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                        let seconds = max(0, Int(acceptanceDate.timeIntervalSince(context.date).rounded(.up)))
+                if let remaining {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                        let seconds = Int(remaining().rounded(.up))
                         Text("Playing in \(seconds)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -331,12 +331,12 @@ private struct TVUpNextCard: View {
 struct TVUpNextOverlay: View {
     let next: MediaItem
     let webShows: WebShowSettings?
-    let acceptanceDate: Date
+    let remaining: () -> TimeInterval
     let accept: () -> Void
     let reject: () -> Void
 
     var body: some View {
-        TVUpNextCard(next: next, webShows: webShows, acceptanceDate: acceptanceDate, accept: accept, reject: reject)
+        TVUpNextCard(next: next, webShows: webShows, remaining: remaining, accept: accept, reject: reject)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .padding(20)
             .onExitCommand(perform: reject)

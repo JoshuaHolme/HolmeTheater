@@ -83,14 +83,19 @@ struct PlayerView: View {
             session?.viewerDisappeared()
         }
         #if os(iOS)
-        // An item that plays to its end with no episode to follow it, or whose autoplay was cancelled, closes the player and
-        // leaves the page it was opened from. (tvOS does this in its own controller.) One with a next episode moves on
-        // through the Up Next card.
+        // An episode that plays to its end moves on to the next one, unless autoplay is off or was cancelled. This is the only
+        // place it moves on by itself: the Up Next card counts down to here, as in Jellyfin's web app. Anything else, with no
+        // episode to follow it, closes the player and leaves the page it was opened from. (tvOS does this in its own
+        // controller.)
         .task(id: session.map { ObjectIdentifier($0) }) {
             guard let session else { return }
             for await note in NotificationCenter.default.notifications(named: AVPlayerItem.didPlayToEndTimeNotification) {
                 guard let finished = note.object as? AVPlayerItem, finished === session.player.currentItem else { continue }
-                if session.nextEpisode == nil || session.autoPlayCancelled { close() }
+                if let next = session.nextEpisode, !session.autoPlayCancelled {
+                    playNext(next)
+                } else {
+                    close()
+                }
                 return
             }
         }

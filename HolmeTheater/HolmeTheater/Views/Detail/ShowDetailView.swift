@@ -21,6 +21,12 @@ struct ShowDetailView: View {
     /// The episode being played; setting it presents the full-screen player.
     @State var playingItem: MediaItem?
 
+    /// The show's episodes in a random order, while Shuffle plays them; setting it presents the full-screen player.
+    @State var shuffledEpisodes: ShuffledEpisodes?
+
+    /// Whether Shuffle is fetching the episodes, so it can't be pressed twice.
+    @State var isLoadingShuffle = false
+
     /// The episode the Play button starts. Nil until it's loaded, or if the show has no episodes.
     @State var nextEpisode: MediaItem?
 
@@ -313,6 +319,9 @@ struct ShowDetailView: View {
         .task(id: current.people.map(\.id)) { await preloadCastPortraits() }
         .fullScreenCover(item: $playingItem) {
             PlayerView(item: $0, onStop: { reloadCount += 1 })
+        }
+        .fullScreenCover(item: $shuffledEpisodes) { shuffled in
+            PlayerView(item: shuffled.queue[0], queue: shuffled.queue, onStop: { reloadCount += 1 })
         }
         .watchActionAlerts(watchActions)
         .navigationDestination(item: $openedShow) { ItemDetailView(item: $0) }

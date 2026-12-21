@@ -49,18 +49,25 @@ struct WebEpisodesSection: View {
         // About four across, as the YouTube app has them.
         [GridItem(.adaptive(minimum: Layout.wideCardWidth + 80), spacing: Layout.cardSpacing, alignment: .top)]
         #else
-        Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: Self.columnCount(forWidth: width))
+        Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: Self.columnCount(forWidth: width, isLandscapePhone: verticalSizeClass == .compact))
         #endif
     }
 
-    /// One column on a phone, two where the screen is about as wide as a folded-open iPhone Duo upright (or an iPad upright),
-    /// and three from there, as in landscape on the Duo, and more still on a big iPad.
-    static func columnCount(forWidth width: CGFloat) -> Int {
-        switch width {
+    #if !os(tvOS)
+    /// Compact on a phone held sideways, including the iPhone Duo's outside screen.
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
+
+    /// One column on a phone upright, two on a phone sideways (the Duo's outside screen) or where the screen is about as wide
+    /// as a folded-open Duo upright (or an iPad upright), and three from there, as in landscape on the open Duo, and more
+    /// still on a big iPad.
+    static func columnCount(forWidth width: CGFloat, isLandscapePhone: Bool = false) -> Int {
+        let count = switch width {
         case ..<600: 1
         case ..<820: 2
         default: max(3, Int(width / 380))
         }
+        return isLandscapePhone ? max(2, count) : count
     }
 
     var body: some View {

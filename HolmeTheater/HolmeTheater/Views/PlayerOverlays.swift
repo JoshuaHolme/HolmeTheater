@@ -74,8 +74,9 @@ struct SubtitleTimingPanel: View {
     private static func offsetText(_ offset: TimeInterval) -> String { SubtitleOffset.text(offset) }
 }
 
-/// The episode that follows, offered near the end of one: its still, number, title and description, and a countdown
-/// to starting it, which can be cancelled. Tapping it plays the episode at once. Reads the position itself, so the
+/// The episode that follows, offered near the end of one (when Jellyfin's web app offers it; see ``UpNextTiming``): its
+/// still, number and title, and a countdown to the end of this one, when the next starts. Autoplay can be cancelled from
+/// it, and tapping it plays the episode at once; nothing else moves on before the end. Reads the position itself, so the
 /// rest of the controls aren't rebuilt as it moves.
 struct NextEpisodeOverlay: View {
     let session: PlaybackSession
@@ -84,64 +85,47 @@ struct NextEpisodeOverlay: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// How long the countdown runs from when the card appears, unless the episode ends first.
-    fileprivate static let countdown: TimeInterval = 15
-
-    /// When the card appears: where the server says the credits start, if it does, else a share of the runtime
-    /// before the end.
-    static func appearance(session: PlaybackSession, duration: TimeInterval) -> TimeInterval {
-        UpNextTiming.appearance(duration: duration, outroStart: session.segments.last { $0.kind == .outro }?.start)
-    }
-
     /// Whether the card is on screen: an episode with a successor, from the credits to the end.
     static func isShowing(session: PlaybackSession, model: PlayerControlsModel) -> Bool {
         guard session.nextEpisode != nil, !session.autoPlayCancelled else { return false }
-        return UpNextTiming.isShowing(position: model.currentTime, duration: model.duration, outroStart: session.segments.last { $0.kind == .outro }?.start)
+        return UpNextTiming.isShowing(
+            position: model.currentTime, duration: model.duration, segments: session.segments, wasShowing: session.isShowingUpNext
+        )
     }
 
     var body: some View {
-        if let next = session.nextEpisode, Self.isShowing(session: session, model: model) {
-            NextEpisodeCard(session: session, model: model, next: next, play: play)
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+        let isShowing = Self.isShowing(session: session, model: model)
+        Group {
+            if let next = session.nextEpisode, isShowing {
+                NextEpisodeCard(session: session, model: model, next: next, play: play)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottomTrailing)))
+            }
+        }
+        // Remembered, since once up, the card stays to the end, even in the last seconds where it wouldn't come up.
+        .onChange(of: isShowing, initial: true) { _, isShowing in
+            if session.isShowingUpNext != isShowing { session.isShowingUpNext = isShowing }
         }
     }
 }
 
-/// The card itself. It lives only while the card is on screen, so each time it appears its countdown starts afresh,
-/// from wherever the position is then: landing in the credits by seeking or resuming doesn't start the next episode
-/// at once.
+/// The card itself, while it's on screen. Its countdown is the time left in this episode, as in Jellyfin's web app: the next
+/// one starts when this one ends (see `PlayerView`), not before.
 private struct NextEpisodeCard: View {
     let session: PlaybackSession
     let model: PlayerControlsModel
     let next: MediaItem
     let play: (MediaItem) -> Void
 
-    /// The position when the card appeared, which the countdown runs from.
-    @State private var shownAt: TimeInterval
-
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .body) private var cardWidth: CGFloat = 320
 
-    init(session: PlaybackSession, model: PlayerControlsModel, next: MediaItem, play: @escaping (MediaItem) -> Void) {
-        self.session = session
-        self.model = model
-        self.next = next
-        self.play = play
-        _shownAt = State(initialValue: model.currentTime)
-    }
-
     var body: some View {
-        // Never past the end of the episode, and never more than the countdown, if the position is moved back.
-        let due = min(shownAt + NextEpisodeOverlay.countdown, model.duration)
-        let remaining = min(max(0, due - model.currentTime), NextEpisodeOverlay.countdown)
-        card(remaining: remaining, total: max(1, due - shownAt))
+        let appearance = UpNextTiming.appearance(duration: model.duration, segments: session.segments) ?? model.currentTime
+        let remaining = max(0, model.duration - model.currentTime)
+        card(remaining: remaining, total: max(1, model.duration - appearance))
             .onAppear {
                 AccessibilityNotification.Announcement(String(localized: "Up next: \(next.title)")).post()
-            }
-            // Due: the countdown ran out, or the episode ended.
-            .onChange(of: remaining < 0.5 && !session.autoPlayCancelled, initial: true) { _, isDue in
-                if isDue { play(next) }
             }
     }
 

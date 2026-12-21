@@ -91,6 +91,10 @@ final class PlaybackSession {
     }
     private var cancelledForThisEpisode = false
 
+    /// Whether the "Up Next" card is up. The player sets it as the card comes and goes (see ``UpNextTiming``), since whether
+    /// it comes up depends on whether it was already showing.
+    var isShowingUpNext = false
+
     /// Whether the next episode starts by itself, as set on the Account screen or from the player's controls.
     var autoPlaysNext: Bool {
         get { settings.autoPlaysNext }
