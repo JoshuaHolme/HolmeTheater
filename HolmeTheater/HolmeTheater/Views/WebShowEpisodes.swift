@@ -238,7 +238,7 @@ struct WebEpisodesSection: View {
         }
     }
 
-    /// Fetches everything loaded so far again, in one request, and swaps it in, so the watch state is current after
+    /// Fetches everything loaded so far again, a page at a time, and swaps it in, so the watch state is current after
     /// playback without the list jumping back to the top. If a page is loading, it waits for it. If the request fails, the
     /// list stays as it is; it's only out of date.
     private func refresh() async {
@@ -251,7 +251,17 @@ struct WebEpisodesSection: View {
 
         let limit = max(nextOffset, Self.pageSize)
         let startedIn = generation
-        let fresh = try? await appModel.service.episodes(of: series, offset: 0, limit: limit, newestFirst: !oldestFirst)
+        // In pages, as a long list would otherwise be one very large request.
+        var fresh: [MediaItem]? = []
+        do {
+            while let loaded = fresh?.count, loaded < limit {
+                let page = try await appModel.service.episodes(of: series, offset: loaded, limit: min(Self.pageSize, limit - loaded), newestFirst: !oldestFirst)
+                fresh?.append(contentsOf: page)
+                if page.isEmpty { break }
+            }
+        } catch {
+            fresh = nil
+        }
         isLoading = false
 
         // Reset meanwhile: the footer's load was turned away while this ran, so the first page is still to load.

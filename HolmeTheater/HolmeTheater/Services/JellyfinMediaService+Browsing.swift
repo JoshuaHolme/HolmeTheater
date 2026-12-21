@@ -222,14 +222,14 @@ extension JellyfinMediaService {
 
         // In two passes. Finding which items fall on the day means looking at every movie and episode, so that pass asks
         // for as little of each as it can; only the few that match are then fetched in full, for their cards.
-        let saved = SavedOnThisDay.load(userID: session.userID)
+        let saved = SavedOnThisDay.load(userID: session.userID, from: defaults)
         let ids: [String]
         if let saved, saved.month == month, saved.day == day, saved.libraryIDs == libraryIDs {
             // Already worked out today, perhaps by an earlier launch, so only the second pass is left.
             ids = saved.ids
         } else {
             ids = try await releasedIDs(onMonth: month, day: day, libraryIDs: libraryIDs, client: client, userID: session.userID)
-            SavedOnThisDay(month: month, day: day, libraryIDs: libraryIDs, ids: ids).save(userID: session.userID)
+            SavedOnThisDay(month: month, day: day, libraryIDs: libraryIDs, ids: ids).save(userID: session.userID, to: defaults)
         }
 
         // In batches, so the request's address doesn't grow without limit on a day with a lot of releases.
@@ -289,17 +289,28 @@ extension JellyfinMediaService {
         let libraryIDs: [String]?
         let ids: [String]
 
-        private static func key(userID: String) -> String { "onThisDay.\(userID)" }
+        static func key(userID: String) -> String { "onThisDay.\(userID)" }
 
-        static func load(userID: String) -> SavedOnThisDay? {
-            UserDefaults.standard.data(forKey: key(userID: userID))
+        static func load(userID: String, from defaults: UserDefaults) -> SavedOnThisDay? {
+            defaults.data(forKey: key(userID: userID))
                 .flatMap { try? JSONDecoder().decode(SavedOnThisDay.self, from: $0) }
         }
 
-        func save(userID: String) {
+        func save(userID: String, to defaults: UserDefaults) {
             guard let data = try? JSONEncoder().encode(self) else { return }
-            UserDefaults.standard.set(data, forKey: Self.key(userID: userID))
+            defaults.set(data, forKey: Self.key(userID: userID))
         }
+    }
+
+    /// Forgets what On This Day found for an account, so the next person on a shared device doesn't inherit a list of
+    /// what the last one could see. Called on sign-out.
+    static func forgetSavedOnThisDay(userID: String, in defaults: UserDefaults) {
+        defaults.removeObject(forKey: SavedOnThisDay.key(userID: userID))
+    }
+
+    /// Whether anything On This Day found for an account is kept on the device. For tests.
+    static func hasSavedOnThisDay(userID: String, in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: SavedOnThisDay.key(userID: userID)) != nil
     }
 
     /// The items whose release date falls on a month and day in any year, newest first.
@@ -460,6 +471,22 @@ extension JellyfinMediaService {
             enableImages: false
         ))
         return try await send(request, with: client).items?.isEmpty == false
+    }
+
+    func itemIDs(_ itemIDs: [String], inLibrary libraryID: String) async throws -> Set<String> {
+        guard !itemIDs.isEmpty else { return [] }
+        let (client, session) = try signedIn()
+        let request = Paths.getItems(parameters: .init(
+            userID: session.userID,
+            limit: itemIDs.count,
+            isRecursive: true,
+            parentID: libraryID,
+            enableUserData: false,
+            ids: itemIDs,
+            enableTotalRecordCount: false,
+            enableImages: false
+        ))
+        return Set(try await send(request, with: client).items?.compactMap(\.id) ?? [])
     }
 
     func nextEpisode(in series: MediaItem) async throws -> MediaItem? {

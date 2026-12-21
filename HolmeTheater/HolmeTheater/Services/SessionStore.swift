@@ -15,8 +15,8 @@ nonisolated protocol SessionStore: Sendable {
     /// Saves the session, replacing any already saved.
     func save(_ session: UserSession) throws
 
-    /// Forgets the saved session, if there is one.
-    func delete()
+    /// Forgets the saved session, if there is one. Throws if it's still saved afterwards.
+    func delete() throws
 }
 
 /// A ``SessionStore`` backed by the Keychain, under one account in a ``KeychainStore``'s namespace.
@@ -34,7 +34,7 @@ nonisolated struct KeychainSessionStore: SessionStore {
 
     func load() throws -> UserSession? { try keychain.load(UserSession.self, account: account) }
     func save(_ session: UserSession) throws { try keychain.save(session, account: account) }
-    func delete() { keychain.delete(account: account) }
+    func delete() throws { try keychain.delete(account: account) }
 }
 
 /// A ``SessionStore`` that keeps the session in memory only, for previews and tests. Safe to use from any thread.
@@ -48,5 +48,5 @@ nonisolated final class InMemorySessionStore: SessionStore {
 
     func load() throws -> UserSession? { saved.withLock { $0 } }
     func save(_ session: UserSession) throws { saved.withLock { $0 = session } }
-    func delete() { saved.withLock { $0 = nil } }
+    func delete() throws { saved.withLock { $0 = nil } }
 }

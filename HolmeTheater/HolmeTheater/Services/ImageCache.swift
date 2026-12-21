@@ -4,6 +4,7 @@
 
 import CryptoKit
 import Foundation
+import ImageIO
 import OSLog
 import Synchronization
 #if canImport(UIKit)
@@ -49,7 +50,7 @@ nonisolated final class ImageCache: Sendable {
     private let memory = SharedCache<NSURL, PlatformImage>(totalCostLimit: maxMemoryBytes)
 
     /// Has no cache of its own, because this type does the caching.
-    private let session = URLSession(configuration: .ephemeral)
+    private let session: URLSession
     private let directory: URL
 
     /// What changes, behind one lock. Anything that puts an image in the cache holds it too.
@@ -73,10 +74,17 @@ nonisolated final class ImageCache: Sendable {
     /// lock, which views take on the main thread. A write checks ``State/generation`` while holding it.
     private let disk = Mutex(())
 
-    private init() {
+    /// The app uses ``shared``; tests make their own, so they can stand in for the network and never touch the app's
+    /// cache.
+    ///
+    /// - Parameters:
+    ///   - directory: Where downloaded images are kept. Defaults to a folder in Caches.
+    ///   - configuration: How images are fetched. Ephemeral, so nothing but this type caches them.
+    init(directory: URL? = nil, configuration: URLSessionConfiguration = .ephemeral) {
         let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        directory = caches.appending(path: "ImageCache", directoryHint: .isDirectory)
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        self.directory = directory ?? caches.appending(path: "ImageCache", directoryHint: .isDirectory)
+        session = URLSession(configuration: configuration)
+        try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
 
         trimDiskCacheInBackground()
     }
@@ -211,7 +219,7 @@ nonisolated final class ImageCache: Sendable {
     @concurrent private func decode(_ url: URL, generation: Int) async -> PlatformImage? {
         guard let data = await data(for: url, generation: generation) else { return nil }
 
-        guard var image = PlatformImage(data: data) else {
+        guard var image = Self.makeImage(from: data) else {
             // Unreadable bytes (e.g. a truncated write); drop the file so the next request refetches.
             try? FileManager.default.removeItem(at: diskURL(for: url))
             return nil
@@ -234,6 +242,36 @@ nonisolated final class ImageCache: Sendable {
             memory.setObject(image, forKey: url as NSURL, cost: Self.cost(of: image))
         }
         return image
+    }
+
+    /// The longest side, in pixels, a decoded image is kept at. Artwork is asked for well under this (see
+    /// `JellyfinMediaService.backdropWidth` and the rest), so it only ever shrinks one from a server that ignored the
+    /// width it was asked for, which would otherwise cost width × height × 4 bytes of memory at full size.
+    static let maxDecodedPixelSize = 2048
+
+    /// Decodes `data`, scaled down by ImageIO as it's read if either side is longer than ``maxDecodedPixelSize``, so the
+    /// full-size bitmap is never made. Nil if it isn't an image.
+    static func makeImage(from data: Data) -> PlatformImage? {
+        #if canImport(UIKit)
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return nil }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0
+        let height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
+        guard max(width, height) > maxDecodedPixelSize else { return PlatformImage(data: data) }
+
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            // Upright, as `UIImage(data:)` would show it.
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxDecodedPixelSize
+        ]
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return PlatformImage(cgImage: thumbnail)
+        #else
+        return PlatformImage(data: data)
+        #endif
     }
 
     /// The image's bytes: from disk if cached there, otherwise downloaded and saved.
@@ -266,9 +304,10 @@ nonisolated final class ImageCache: Sendable {
     }
 
     private func download(_ url: URL, generation: Int) async -> Data? {
-        guard let (data, response) = try? await session.data(from: url, delegate: ImageResponseCheck.shared),
+        guard let (bytes, response) = try? await session.bytes(from: url, delegate: ImageResponseCheck.shared),
               (response as? HTTPURLResponse)?.statusCode == 200,
-              Self.isAcceptable(response, size: data.count)
+              Self.isAcceptable(response),
+              let data = await Self.collect(bytes, expectedLength: response.expectedContentLength)
         else { return nil }
 
         // Written under the disk lock, so it can't land in the folder after `removeAll()` has emptied it.
@@ -287,6 +326,27 @@ nonisolated final class ImageCache: Sendable {
         if shouldTrim { trimDiskCacheInBackground() }
 
         return data
+    }
+
+    /// The body, as it arrives, or nil once it grows past `limit`. A server that sends no length (a chunked response)
+    /// would otherwise only be checked once the whole body had arrived, so it could fill memory first. Returning early
+    /// drops `bytes`, which cancels the request.
+    static func collect<Bytes: AsyncSequence<UInt8, any Error>>(
+        _ bytes: Bytes,
+        expectedLength: Int64 = -1,
+        limit: Int = maxImageBytes
+    ) async -> Data? {
+        var buffer: [UInt8] = []
+        if expectedLength > 0 { buffer.reserveCapacity(Int(min(expectedLength, Int64(limit)))) }
+        do {
+            for try await byte in bytes {
+                guard buffer.count < limit else { return nil }
+                buffer.append(byte)
+            }
+        } catch {
+            return nil
+        }
+        return Data(buffer)
     }
 
     /// Whether a response is one to keep: an image (or untyped bytes, which some proxies send artwork as), and not too
@@ -317,7 +377,8 @@ nonisolated final class ImageCache: Sendable {
         return directory.appending(path: name, directoryHint: .notDirectory)
     }
 
-    private func isOnDisk(_ url: URL) -> Bool {
+    /// Whether the bytes for `url` are saved on disk.
+    func isOnDisk(_ url: URL) -> Bool {
         FileManager.default.fileExists(atPath: diskURL(for: url).path(percentEncoded: false))
     }
 

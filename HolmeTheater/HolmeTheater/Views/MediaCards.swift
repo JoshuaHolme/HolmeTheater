@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import SwiftUI
+import Synchronization
 
 /// Remote image with a placeholder, cropped to a fixed aspect ratio.
 struct ArtworkView: View {
@@ -273,12 +274,27 @@ private nonisolated enum LogoTrimmer {
         cache.object(forKey: url as NSURL)
     }
 
+    /// Trims in progress, so several cards showing the same logo (a shelf of one show's episodes) share one.
+    private static let inFlight = Mutex<[URL: Task<UIImage?, Never>]>([:])
+
     /// The logo at `url` with its empty margin cut off, or nil if it can't be loaded.
     static func trimmedImage(for url: URL) async -> UIImage? {
         if let cached = cachedImage(for: url) { return cached }
+        let task = inFlight.withLock { tasks -> Task<UIImage?, Never> in
+            if let existing = tasks[url] { return existing }
+            let new = Task { await makeTrimmedImage(for: url) }
+            tasks[url] = new
+            return new
+        }
+        let image = await task.value
+        inFlight.withLock { tasks in if tasks[url] == task { tasks[url] = nil } }
+        return image
+    }
+
+    /// Loads and trims the logo, and keeps it. Off the main thread: trimming looks at every pixel.
+    @concurrent private static func makeTrimmedImage(for url: URL) async -> UIImage? {
         guard let image = await ImageCache.shared.image(for: url) else { return nil }
-        // Off the main thread: it looks at every pixel.
-        let trimmed = await Task.detached(priority: .userInitiated) { trimmed(image) }.value
+        let trimmed = trimmed(image)
         cache.setObject(trimmed, forKey: url as NSURL)
         return trimmed
     }

@@ -210,6 +210,14 @@ nonisolated protocol MediaService: Sendable {
     ///   - libraryID: The library's ID.
     func isItem(_ itemID: String, inLibrary libraryID: String) async throws -> Bool
 
+    /// Which of some items are somewhere inside a library, at any depth, asked in one request where the server allows.
+    ///
+    /// - Parameters:
+    ///   - itemIDs: The items' IDs.
+    ///   - libraryID: The library's ID.
+    /// - Returns: The IDs from `itemIDs` that are in the library.
+    func itemIDs(_ itemIDs: [String], inLibrary libraryID: String) async throws -> Set<String>
+
     // MARK: Playlists
 
     /// Fetches the signed-in user's playlists, for choosing where to add something.
@@ -449,6 +457,15 @@ extension MediaService {
 
     /// Services with no libraries of their own don't know where an item is.
     func isItem(_ itemID: String, inLibrary libraryID: String) async throws -> Bool { false }
+
+    /// Services with no server to ask in bulk check one item at a time.
+    func itemIDs(_ itemIDs: [String], inLibrary libraryID: String) async throws -> Set<String> {
+        var found: Set<String> = []
+        for id in itemIDs where try await isItem(id, inLibrary: libraryID) {
+            found.insert(id)
+        }
+        return found
+    }
 
     /// ``episodes(of:offset:limit:newestFirst:)`` worked out from the show's seasons: every season's episodes, by date. Slower
     /// than a server asked to sort them, as it needs every season, but it works wherever the seasons do, such as offline.

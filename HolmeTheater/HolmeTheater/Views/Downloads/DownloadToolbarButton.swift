@@ -26,7 +26,7 @@ enum DownloadPrompt: Identifiable {
     /// Starts downloading `item`, unless there's a question to ask first, which it returns: the Apple TV notice, or
     /// whether to download a whole show or season, which can be a lot of space.
     static func start(_ item: MediaItem, downloads: DownloadManager) -> DownloadPrompt? {
-        if ExperimentalDownloads.needsNotice { return .experimental(item) }
+        if ExperimentalDownloads.needsNotice() { return .experimental(item) }
         if item.isDownloadGroup { return .download(item) }
         Task { await downloads.download(item) }
         return nil
@@ -39,15 +39,18 @@ enum ExperimentalDownloads {
     private static let key = "acknowledgedExperimentalDownloads"
 
     /// Whether to warn before downloading. Only on Apple TV, and only until the warning has been accepted.
-    static var needsNotice: Bool {
+    ///
+    /// - Parameter defaults: Where the acceptance is kept. Tests pass their own.
+    static func needsNotice(in defaults: UserDefaults = .standard) -> Bool {
         #if os(tvOS)
-        !UserDefaults.standard.bool(forKey: key)
+        !defaults.bool(forKey: key)
         #else
         false
         #endif
     }
 
-    static func acknowledge() { UserDefaults.standard.set(true, forKey: key) }
+    /// Remembers that the warning has been accepted, so it isn't shown again.
+    static func acknowledge(in defaults: UserDefaults = .standard) { defaults.set(true, forKey: key) }
 
     /// What can go wrong, in plain words. Shown before the first download and on the Downloads page.
     static func limitations(isPermanent: Bool) -> [String] {

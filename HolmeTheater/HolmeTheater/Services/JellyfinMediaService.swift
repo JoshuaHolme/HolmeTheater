@@ -76,8 +76,13 @@ actor JellyfinMediaService: MediaService {
     /// How many stop reports are on their way to the server, so revoking the token on sign-out can wait for them.
     var stopsInFlight = 0
 
-    init(identity: ClientIdentity) {
+    /// Where small things learned from the server are kept between launches, such as what On This Day found.
+    let defaults: UserDefaults
+
+    /// - Parameter defaults: Tests pass their own, so they never touch the app's.
+    init(identity: ClientIdentity, defaults: UserDefaults = .standard) {
         self.identity = identity
+        self.defaults = defaults
     }
 
     // MARK: - Connection & auth
@@ -199,6 +204,7 @@ actor JellyfinMediaService: MediaService {
         // Local state goes first, so signing out never waits on the server: one that's down but still routable can take a
         // minute to time out. The token is revoked server-side afterwards, best effort, with the client that holds it.
         let revoking = client
+        if let userID = session?.userID { Self.forgetSavedOnThisDay(userID: userID, in: defaults) }
         connectGeneration += 1
         client = nil
         server = nil
@@ -352,17 +358,24 @@ actor JellyfinMediaService: MediaService {
         return error.localizedDescription
     }
 
-    /// Runs `fetch` for every element at once, rather than one after another, and returns the results in the elements'
-    /// order.
+    /// How many requests ``fetchEach(_:atMost:_:)`` has in flight at once, so someone with many libraries doesn't send a
+    /// home server dozens at the same moment.
+    static let maxConcurrentFetches = 4
+
+    /// Runs `fetch` for the elements together, `width` at a time, rather than one after another, and returns the results
+    /// in the elements' order.
     static func fetchEach<ID: Sendable, Result: Sendable>(
         _ ids: [ID],
+        atMost width: Int = maxConcurrentFetches,
         _ fetch: @escaping @Sendable (ID) async throws -> Result
     ) async throws -> [Result] {
         try await withThrowingTaskGroup(of: (Int, Result).self) { group in
+            var results = [Result?](repeating: nil, count: ids.count)
             for (index, id) in ids.enumerated() {
+                // Once `width` are running, each new one waits for one to finish.
+                if index >= max(width, 1), let (done, result) = try await group.next() { results[done] = result }
                 group.addTask { (index, try await fetch(id)) }
             }
-            var results = [Result?](repeating: nil, count: ids.count)
             for try await (index, result) in group { results[index] = result }
             return results.compactMap { $0 }
         }

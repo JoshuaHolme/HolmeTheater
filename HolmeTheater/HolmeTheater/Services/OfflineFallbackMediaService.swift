@@ -188,6 +188,10 @@ nonisolated struct OfflineFallbackMediaService: MediaService {
         try await base.isItem(itemID, inLibrary: libraryID)
     }
 
+    func itemIDs(_ itemIDs: [String], inLibrary libraryID: String) async throws -> Set<String> {
+        try await base.itemIDs(itemIDs, inLibrary: libraryID)
+    }
+
     func children(of item: MediaItem) async throws -> [MediaItem] {
         try await serving {
             try await base.children(of: item)

@@ -210,12 +210,19 @@ struct TVPlayerController: UIViewControllerRepresentable {
             chaptersItem = item
         }
 
+        /// An image for the player's metadata, as JPEG, which is what its items are marked as. Through the app's image
+        /// cache, so artwork the screens have already shown isn't fetched again, a downloaded item's saved copy is used,
+        /// and the cache's checks on what a server sends apply. Re-encoded, since the server may send PNG or WebP.
+        @concurrent nonisolated private static func jpegArtwork(from url: URL) async -> Data? {
+            await ImageCache.shared.image(for: url)?.jpegData(compressionQuality: 0.85)
+        }
+
         private static func makeChapterGroup(_ chapters: [MediaChapter]) async -> AVNavigationMarkersGroup {
             // The stills, fetched together.
             let images: [Int: Data] = await withTaskGroup(of: (Int, Data?).self) { group in
                 for (index, chapter) in chapters.enumerated() {
                     guard let url = chapter.imageURL else { continue }
-                    group.addTask { (index, (try? await URLSession.shared.data(from: url))?.0) }
+                    group.addTask { (index, await Self.jpegArtwork(from: url)) }
                 }
                 var found: [Int: Data] = [:]
                 for await (index, data) in group {
@@ -552,7 +559,7 @@ struct TVPlayerController: UIViewControllerRepresentable {
         private func loadArtwork() {
             guard let url = session.item.posterURL ?? session.item.thumbnailURL else { return }
             artworkTask = Task { [weak self] in
-                guard let (data, _) = try? await URLSession.shared.data(from: url), !Task.isCancelled,
+                guard let data = await Self.jpegArtwork(from: url), !Task.isCancelled,
                       let self, let playerItem = self.session.player.currentItem else { return }
                 let artwork = AVMutableMetadataItem()
                 artwork.identifier = .commonIdentifierArtwork

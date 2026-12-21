@@ -94,6 +94,11 @@ final class WebShowSettings {
     @ObservationIgnored private var queuedTagIDs: Set<String> = []
     @ObservationIgnored private var tagBatch: Task<Void, Never>?
 
+    /// Shows whose library is to be asked for in the next requests, and those requests, so a screen of many shows asks once
+    /// for each marked library.
+    @ObservationIgnored private var queuedMembershipIDs: Set<String> = []
+    @ObservationIgnored private var membershipBatch: Task<[String: Bool]?, Never>?
+
     // MARK: Display
 
     /// Whether an episode is of a web show, as far as is known. Reading it makes a view update once the show is found out.
@@ -226,24 +231,51 @@ final class WebShowSettings {
         let libraryIDs = stored.libraryIDs
         let startRevision = revision
         guard !libraryIDs.isEmpty else { return false }
-        var couldAsk = true
-        for libraryID in libraryIDs.sorted() {
-            do {
-                let isInLibrary = try await service.isItem(seriesID, inLibrary: libraryID)
-                // The marks changed while the server answered, so this says nothing about the new ones.
-                guard revision == startRevision else { return nil }
-                if isInLibrary {
-                    libraryMembership[seriesID] = true
-                    return true
+        // Asked along with every other show asked about at about the same time.
+        let answers = await fetchMembership(including: seriesID, service: service)
+        // The marks changed while the server answered, so this says nothing about the new ones. And a library that
+        // couldn't be asked might hold the show, so no answer is no answer.
+        guard revision == startRevision, let answer = answers?[seriesID] else { return nil }
+        libraryMembership[seriesID] = answer
+        return answer
+    }
+
+    /// Asks the server which of the shows asked about at about the same time are in the marked libraries, in one request for
+    /// each library. A show is missing from the answer if a library that might hold it couldn't be asked; the whole answer
+    /// is nil if the marks changed meanwhile.
+    private func fetchMembership(including seriesID: String, service: any MediaService) async -> [String: Bool]? {
+        queuedMembershipIDs.insert(seriesID)
+        if membershipBatch == nil {
+            membershipBatch = Task {
+                // A moment for the other cards on screen to ask too.
+                try? await Task.sleep(for: .milliseconds(50))
+                let ids = queuedMembershipIDs.sorted()
+                queuedMembershipIDs = []
+                membershipBatch = nil
+                let libraryIDs = stored.libraryIDs.sorted()
+                let startRevision = revision
+                var found: Set<String> = []
+                var couldAsk = true
+                for libraryID in libraryIDs {
+                    do {
+                        found.formUnion(try await service.itemIDs(ids, inLibrary: libraryID))
+                    } catch {
+                        couldAsk = false
+                    }
                 }
-            } catch {
-                couldAsk = false
+                guard revision == startRevision else { return nil }
+                var answers: [String: Bool] = [:]
+                for id in ids {
+                    if found.contains(id) {
+                        answers[id] = true
+                    } else if couldAsk {
+                        answers[id] = false
+                    }
+                }
+                return answers
             }
         }
-        // A library that couldn't be asked might hold it, so that isn't an answer.
-        guard couldAsk, revision == startRevision else { return nil }
-        libraryMembership[seriesID] = false
-        return false
+        return await membershipBatch?.value
     }
 
     /// Asks the server for a show's tags, along with those of every other show asked about at about the same time.

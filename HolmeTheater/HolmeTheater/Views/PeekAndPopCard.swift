@@ -19,16 +19,21 @@ struct PeekAndPopSpec {
     /// Called when the preview is tapped: opens the item ("pop").
     let onOpen: () -> Void
 
-    /// The preview shown above the menu. Type-erased so rows and cards can hold a spec without being generic
-    /// over it; it's only ever handed to a `UIHostingController`, so it costs SwiftUI no diffing.
-    let peek: AnyView
+    #if os(iOS)
+    /// Builds the controller for the preview shown above the menu, given the app model to pass on to it. A closure
+    /// over the preview, rather than the preview itself, so rows and cards can hold a spec without being generic over
+    /// its type or erasing it into an `AnyView`: the preview is only ever shown in a `UIHostingController`.
+    let makePeekController: @MainActor (AppModel?) -> UIViewController
+    #endif
 
     init(menu: [ItemMenuEntry], accessibilityLabel: String, onTap: @escaping () -> Void, onOpen: @escaping () -> Void, peek: some View) {
         self.menu = menu
         self.accessibilityLabel = accessibilityLabel
         self.onTap = onTap
         self.onOpen = onOpen
-        self.peek = AnyView(peek)
+        #if os(iOS)
+        self.makePeekController = { appModel in PeekController.make(for: peek, appModel: appModel) }
+        #endif
     }
 }
 
@@ -65,10 +70,9 @@ extension View {
                 onTap: spec.onTap,
                 onOpen: spec.onOpen,
                 passthrough: passthrough,
-                isAccessibilityElement: isAccessibilityElement
-            ) {
-                spec.peek
-            }
+                isAccessibilityElement: isAccessibilityElement,
+                makePeekController: spec.makePeekController
+            )
         } else {
             self
         }
@@ -107,6 +111,29 @@ extension View {
         isAccessibilityElement: Bool = true,
         @ViewBuilder peek: () -> Peek
     ) -> some View {
+        let peek = peek()
+        return peekAndPop(
+            menu: menu,
+            accessibilityLabel: accessibilityLabel,
+            onTap: onTap,
+            onOpen: onOpen,
+            passthrough: passthrough,
+            isAccessibilityElement: isAccessibilityElement,
+            makePeekController: { appModel in PeekController.make(for: peek, appModel: appModel) }
+        )
+    }
+
+    /// `peekAndPop(menu:accessibilityLabel:onTap:onOpen:passthrough:isAccessibilityElement:peek:)`, with the preview
+    /// already wrapped in a closure that builds its controller.
+    fileprivate func peekAndPop(
+        menu: [ItemMenuEntry],
+        accessibilityLabel: String,
+        onTap: (() -> Void)?,
+        onOpen: @escaping () -> Void,
+        passthrough: PeekPassthrough,
+        isAccessibilityElement: Bool,
+        makePeekController: @escaping @MainActor (AppModel?) -> UIViewController
+    ) -> some View {
         // The overlay is the one accessibility element, so VoiceOver doesn't read the card twice.
         accessibilityHidden(isAccessibilityElement)
             .overlay {
@@ -117,32 +144,45 @@ extension View {
                     onOpen: onOpen,
                     passthrough: passthrough,
                     isAccessibilityElement: isAccessibilityElement,
-                    peek: peek()
+                    makePeekController: makePeekController
                 )
             }
     }
 }
 
+/// Builds the controller a peek is shown in.
+private enum PeekController {
+    /// `peek` in a hosting controller sized to fit it, with the app model, which a hosting controller doesn't inherit.
+    static func make(for peek: some View, appModel: AppModel?) -> UIViewController {
+        let controller = UIHostingController(rootView: peek.environment(appModel))
+        controller.view.backgroundColor = .systemBackground
+        controller.preferredContentSize = controller.sizeThatFits(
+            in: CGSize(width: ItemPeek.width, height: CGFloat.greatestFiniteMagnitude)
+        )
+        return controller
+    }
+}
+
 /// The transparent UIKit layer behind `peekAndPop`.
-private struct PeekInteractionView<Peek: View>: UIViewRepresentable {
+private struct PeekInteractionView: UIViewRepresentable {
     let menu: [ItemMenuEntry]
     let accessibilityLabel: String
     let onTap: () -> Void
     let onOpen: () -> Void
     let passthrough: PeekPassthrough
     let isAccessibilityElement: Bool
-    let peek: Peek
+    let makePeekController: @MainActor (AppModel?) -> UIViewController
 
     /// Passed on to the peek, whose hosting controller doesn't inherit the environment.
     @Environment(AppModel.self) private var appModel: AppModel?
 
-    func makeUIView(context: Context) -> PeekUIView<Peek> {
-        PeekUIView(peek: peek)
+    func makeUIView(context: Context) -> PeekUIView {
+        PeekUIView(makePeekController: makePeekController)
     }
 
-    func updateUIView(_ view: PeekUIView<Peek>, context: Context) {
+    func updateUIView(_ view: PeekUIView, context: Context) {
         view.update(
-            peek: peek,
+            makePeekController: makePeekController,
             appModel: appModel,
             menu: menu,
             accessibilityLabel: accessibilityLabel,
@@ -155,16 +195,16 @@ private struct PeekInteractionView<Peek: View>: UIViewRepresentable {
 }
 
 /// A clear view with a tap and a context menu interaction. See `peekAndPop`.
-private final class PeekUIView<Peek: View>: UIView, UIContextMenuInteractionDelegate {
-    private var peek: Peek
+private final class PeekUIView: UIView, UIContextMenuInteractionDelegate {
+    private var makePeek: @MainActor (AppModel?) -> UIViewController
     private var appModel: AppModel?
     private var menu: [ItemMenuEntry] = []
     private var onTap: () -> Void = {}
     private var onOpen: () -> Void = {}
     private var passthrough = PeekPassthrough.none
 
-    init(peek: Peek) {
-        self.peek = peek
+    init(makePeekController: @escaping @MainActor (AppModel?) -> UIViewController) {
+        self.makePeek = makePeekController
         super.init(frame: .zero)
 
         backgroundColor = .clear
@@ -179,7 +219,7 @@ private final class PeekUIView<Peek: View>: UIView, UIContextMenuInteractionDele
 
     /// Takes the latest peek, menu and actions from SwiftUI, which rebuilds them on every state change.
     func update(
-        peek: Peek,
+        makePeekController: @escaping @MainActor (AppModel?) -> UIViewController,
         appModel: AppModel?,
         menu: [ItemMenuEntry],
         accessibilityLabel: String,
@@ -188,7 +228,7 @@ private final class PeekUIView<Peek: View>: UIView, UIContextMenuInteractionDele
         passthrough: PeekPassthrough,
         isAccessibilityElement: Bool
     ) {
-        self.peek = peek
+        self.makePeek = makePeekController
         self.appModel = appModel
         self.menu = menu
         self.onTap = onTap
@@ -273,12 +313,7 @@ private final class PeekUIView<Peek: View>: UIView, UIContextMenuInteractionDele
     }
 
     private func makePeekController() -> UIViewController {
-        let controller = UIHostingController(rootView: peek.environment(appModel))
-        controller.view.backgroundColor = .systemBackground
-        controller.preferredContentSize = controller.sizeThatFits(
-            in: CGSize(width: ItemPeek.width, height: CGFloat.greatestFiniteMagnitude)
-        )
-        return controller
+        makePeek(appModel)
     }
 }
 

@@ -10,7 +10,8 @@ import Foundation
 /// URLSession keeps a request's headers when it follows a redirect. A redirect to anywhere other than the server the
 /// request started at (a CDN, a misconfigured proxy) goes on without the header.
 ///
-/// Background sessions follow redirects without asking their delegate, so this only works for the others.
+/// Background sessions follow redirects without asking their delegate, so this only works for the others. Downloads
+/// find their file's final address with one of those first (see `DownloadManager.resolvingRedirects(_:)`).
 nonisolated final class SameOriginAuthorization: NSObject, URLSessionTaskDelegate, Sendable {
     static let shared = SameOriginAuthorization()
 

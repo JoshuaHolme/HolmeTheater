@@ -136,7 +136,7 @@ final class AppModel {
         // UI tests start each run signed out, whatever an earlier run left saved. Only ever with canned data, whose
         // saved session is kept apart from the real one (see `keychainNamespace(for:)`).
         if Self.isMockRun, ProcessInfo.processInfo.arguments.contains("-SignedOutAtLaunch") {
-            sessionStore.delete()
+            deleteSavedSession()
         }
         // Midnight, a new time zone, or the clock being set: the theme may be due to change.
         timeChanges = Task { [themeSettings] in
@@ -238,7 +238,7 @@ final class AppModel {
         playback = nil
         // The saved token goes first, so it's gone even if the app is closed before the rest finishes. The service forgets
         // the session at once and revokes it on the server without waiting.
-        sessionStore.delete()
+        deleteSavedSession()
         await service.signOut()
         // Counts learned for this account's shows.
         SeasonCountCache.shared.removeAll()
@@ -268,6 +268,16 @@ final class AppModel {
         state = newState
         downloads.accountChanged(scope: cacheScope, accessToken: session?.accessToken)
         playbackSettings.scope = cacheScope
+    }
+
+    /// Deletes the saved session. A failure is logged rather than surfaced: signing out carries on either way, and the
+    /// server revokes the token, so a session left behind can't sign anyone in.
+    private func deleteSavedSession() {
+        do {
+            try sessionStore.delete()
+        } catch {
+            Self.logger.error("Couldn't delete the saved session: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Saves the session so the next launch is already signed in. A failure only costs that convenience,

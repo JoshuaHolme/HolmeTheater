@@ -262,7 +262,7 @@ final class PlaybackSession {
         return nil
     }
 
-    private static func episode(after item: MediaItem, in episodes: [MediaItem]) -> MediaItem? {
+    static func episode(after item: MediaItem, in episodes: [MediaItem]) -> MediaItem? {
         guard let index = episodes.firstIndex(where: { $0.id == item.id }) else { return nil }
         return episodes[(index + 1)...].first { $0.kind == .episode }
     }
