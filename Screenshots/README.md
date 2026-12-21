@@ -24,6 +24,16 @@ Turn the seasonal theme off first (**Account → Themes**), unless a screenshot 
 (16:9, for episodes) or `portrait` (square, for people). Item IDs are the mock's: `movie-1` is the first film in the
 catalog, `series-2-s1e3` is the second show's third episode, and so on.
 
+## Provenance and licensing
+
+Every picture in `Artwork/` is from Wikimedia Commons and is either in the public domain or under a Creative Commons
+licence that allows redistribution (CC0, CC BY 2.5, 3.0 or 4.0). The table below gives each file's source, author and
+licence. Nothing here is original to this project, and none of it is covered by the project's own licence: reuse follows
+each file's licence. If you add artwork, add its row to the table, and only use a picture you may redistribute.
+
+These images are large and stay in git history for good, so add only what a screenshot needs. If the folder keeps
+growing, consider Git LFS or hosting the pictures outside the repository.
+
 ## Credits
 
 The Creative Commons Attribution licences require credit. Something like this in the App Store description covers it:
