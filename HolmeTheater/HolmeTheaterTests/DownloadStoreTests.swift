@@ -38,8 +38,14 @@ struct DownloadStoreKeyTests {
     @Test func aDownloadOfAnIDThatIsntAPlainNameStaysInsideItsFolder() {
         let store = makeStore()
         let directory = store.itemDirectory(for: "../../escape")
-        // Resolved, as the temporary directory is reached through a symbolic link.
-        #expect(directory.resolvingSymlinksInPath().path().hasPrefix(store.root.resolvingSymlinksInPath().path()))
+        // Compared as written, by components, rather than resolved: the temporary directory is reached through a
+        // symbolic link (/var → /private/var on a device), and resolving it only strips `/private` from a path that
+        // exists, which the item's folder doesn't yet. With no `..` in the folder's path (checked below), its
+        // components starting with the root's means it's inside it.
+        let root = store.root.pathComponents
+        let components = directory.pathComponents
+        #expect(components.count > root.count)
+        #expect(Array(components.prefix(root.count)) == root)
         #expect(!directory.path().contains(".."))
     }
 }

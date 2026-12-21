@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 import SwiftUI
+import Synchronization
 
 /// Remote image with a placeholder, cropped to a fixed aspect ratio.
 struct ArtworkView: View {
@@ -68,7 +69,12 @@ struct ItemCaption: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    /// Optional so a caption drawn without an app model still works; it then keeps the numbers.
+    @Environment(AppModel.self) private var appModel: AppModel?
+
     var body: some View {
+        // A web show's episodes have a date in place of their numbers.
+        let item = appModel?.webShows.displayed(item) ?? item
         let lines = lines ?? item.captionLines
 
         VStack(alignment: .leading, spacing: 2) {
@@ -85,6 +91,11 @@ struct ItemCaption: View {
                     .font(.caption)
                     .accessibilityHidden(true)
             }
+        }
+        // Finds out whether this is a web show, so the lines above can leave the numbers out.
+        .task(id: "\(item.seriesID ?? "")|\(appModel?.webShows.revision ?? 0)") {
+            guard let appModel else { return }
+            await appModel.webShows.resolve(item, service: appModel.service)
         }
     }
 }
@@ -123,11 +134,16 @@ struct WatchedBadge: View {
 private struct WideCardStatus: View {
     let item: MediaItem
 
+    @Environment(AppModel.self) private var appModel: AppModel?
+
     /// The widest and tallest a logo gets.
     private static let logoMaxSize = CGSize(width: 170, height: 52)
 
     /// About how much room a logo takes up, whatever its shape. See ``NormalizedLogoLayout``.
     private static let logoArea: CGFloat = 4800
+
+    /// The item with a web show's numbers left out of its status line.
+    private var shown: MediaItem { appModel?.webShows.displayed(item) ?? item }
 
     /// The show an episode belongs to, or the title of anything else (a movie is its own "show").
     private var showName: String {
@@ -138,12 +154,12 @@ private struct WideCardStatus: View {
         VStack(alignment: .leading, spacing: 8) {
             showTitle
 
-            if item.gridStatusLine != nil || item.playedFraction != nil {
+            if shown.gridStatusLine != nil || item.playedFraction != nil {
                 HStack(spacing: 10) {
                     Image(systemName: "play.fill")
                         .accessibilityHidden(true)
 
-                    if let status = item.gridStatusLine {
+                    if let status = shown.gridStatusLine {
                         Text(status)
                             .lineLimit(1)
                     }
@@ -258,12 +274,27 @@ private nonisolated enum LogoTrimmer {
         cache.object(forKey: url as NSURL)
     }
 
+    /// Trims in progress, so several cards showing the same logo (a shelf of one show's episodes) share one.
+    private static let inFlight = Mutex<[URL: Task<UIImage?, Never>]>([:])
+
     /// The logo at `url` with its empty margin cut off, or nil if it can't be loaded.
     static func trimmedImage(for url: URL) async -> UIImage? {
         if let cached = cachedImage(for: url) { return cached }
+        let task = inFlight.withLock { tasks -> Task<UIImage?, Never> in
+            if let existing = tasks[url] { return existing }
+            let new = Task { await makeTrimmedImage(for: url) }
+            tasks[url] = new
+            return new
+        }
+        let image = await task.value
+        inFlight.withLock { tasks in if tasks[url] == task { tasks[url] = nil } }
+        return image
+    }
+
+    /// Loads and trims the logo, and keeps it. Off the main thread: trimming looks at every pixel.
+    @concurrent private static func makeTrimmedImage(for url: URL) async -> UIImage? {
         guard let image = await ImageCache.shared.image(for: url) else { return nil }
-        // Off the main thread: it looks at every pixel.
-        let trimmed = await Task.detached(priority: .userInitiated) { trimmed(image) }.value
+        let trimmed = trimmed(image)
         cache.setObject(trimmed, forKey: url as NSURL)
         return trimmed
     }
@@ -355,7 +386,10 @@ private struct NormalizedLogoLayout: SwiftUI.Layout {
 struct WideCard: View {
     let item: MediaItem
 
+    @Environment(AppModel.self) private var appModel: AppModel?
+
     var body: some View {
+        let shown = appModel?.webShows.displayed(item) ?? item
         VStack(alignment: .leading, spacing: Layout.captionGap) {
             ArtworkView(url: item.gridArtworkURL, aspectRatio: 16.0 / 9.0)
                 .overlay(alignment: .bottom) {
@@ -383,7 +417,7 @@ struct WideCard: View {
             ItemCaption(
                 item: item,
                 reservedLines: item.kind == .episode ? 2 : 3,
-                lines: item.kind == .episode ? [item.title, item.episodeAirLine].compactMap { $0 } : nil
+                lines: item.kind == .episode ? [item.title, shown.episodeAirLine].compactMap { $0 } : nil
             )
         }
         .contentShape(Rectangle())

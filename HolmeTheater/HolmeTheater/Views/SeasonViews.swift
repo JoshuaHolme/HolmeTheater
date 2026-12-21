@@ -12,6 +12,10 @@ struct SeasonsSection: View {
     /// Changing this reloads the list, e.g. after a change on the server.
     var reloadID = 0
 
+    /// Whether the show is a web show: its seasons (usually one for each year) are listed newest first, and a lone season's
+    /// videos are shown as a feed, newest first, with no episode numbers.
+    var isWebShow = false
+
     /// Opens a season. The owner presents it, because a navigation destination can't live in the row itself, which
     /// sits in a lazy stack, where SwiftUI ignores destinations. The owner also has the only destination for items,
     /// since two on one screen can fight over a push.
@@ -22,6 +26,9 @@ struct SeasonsSection: View {
 
     /// The menu for each row, or nil for none.
     let actions: (MediaItem) -> ItemRowActions?
+
+    /// The menu for each video of a web show's only season.
+    var episodeActions: (MediaItem) -> ItemRowActions? = { _ in nil }
 
     @Environment(AppModel.self) private var appModel
 
@@ -34,11 +41,21 @@ struct SeasonsSection: View {
             // The seasons' posters load before the row shows, so they don't pop in.
             await ImageCache.shared.preload(children.prefix(6).compactMap(\.posterURL))
             return children
-        }, reloadID: reloadID, pullsToRefresh: false, placeholder: SkeletonShelf(cardCount: 4)) { children in
+        }, reloadID: reloadID, pullsToRefresh: false, placeholder: SkeletonShelf(cardCount: 4)) { loaded in
+            let children = isWebShow ? appModel.webShows.ordered(loaded) : loaded
             VStack(alignment: .leading, spacing: Layout.shelfHeadingGap) {
                 if children.count == 1, let season = children.first {
                     // A show with a single season is a mini series: its episodes stand in for the one season.
-                    EpisodeShelf(season: season, reloadID: reloadID, omitting: [.show, .season], open: open, play: play)
+                    if isWebShow {
+                        WebEpisodesSection(
+                            series: season,
+                            reloadID: reloadID,
+                            navigation: ItemNavigation(open: open, play: play, playsOnTap: true),
+                            actions: episodeActions
+                        )
+                    } else {
+                        EpisodeShelf(season: season, reloadID: reloadID, omitting: [.show, .season], open: open, play: play)
+                    }
                 } else {
                     ShelfHeadingLink(title: "\(children.count) Seasons") { showsSeasonList = true }
                         .padding(.horizontal, Layout.contentInset)
@@ -46,7 +63,7 @@ struct SeasonsSection: View {
                 }
             }
         }
-        .navigationDestination(isPresented: $showsSeasonList) { SeasonListView(series: item) }
+        .navigationDestination(isPresented: $showsSeasonList) { SeasonListView(series: item, isWebShow: isWebShow) }
     }
 
     /// A horizontally scrolling row of season posters. It pads its own ends, so it scrolls edge to edge.
@@ -73,7 +90,7 @@ struct SeasonsSection: View {
         // A UIKit layer over the card, so that tapping the preview can open the season, as on the home screen.
         SeasonCard(season: season)
             .cardWidth(Layout.posterWidth)
-            .peekAndPop(WatchActions.peekSpec(for: season, actions: actions, navigation: seasonNavigation))
+            .peekAndPop(WatchActions.peekSpec(for: season, actions: actions, navigation: seasonNavigation, webShows: appModel.webShows))
         #else
         Button { open(season) } label: {
             SeasonCard(season: season)
@@ -180,6 +197,9 @@ struct EpisodeShelf: View {
 struct SeasonListView: View {
     let series: MediaItem
 
+    /// Whether the show is a web show, whose seasons are listed in the user's chosen order.
+    var isWebShow = false
+
     @Environment(AppModel.self) private var appModel
 
     /// A watch-state change waiting for confirmation, or an error to show.
@@ -205,12 +225,12 @@ struct SeasonListView: View {
     var body: some View {
         AsyncContent(load: { try await appModel.service.children(of: series) }, reloadID: reloadCount, placeholder:
             SkeletonScroll { SkeletonRows(count: 6).padding(.horizontal) }
-        ) { seasons in
-            List(seasons) { season in
+        ) { loaded in
+            List(isWebShow ? appModel.webShows.ordered(loaded) : loaded) { season in
                 // Built once and shared by the "more" menu and the long-press menu.
                 // Already inside the show, so there's no "Go to Show".
                 let actions = watchActions.actions(for: season, navigation: navigation, omitting: [.show])
-                let row = ItemRow(item: season, captionLines: [season.seasonTitle, season.seasonDetailLine].compactMap { $0 }, actions: actions, peek: WatchActions.peekSpec(for: season, actions: actions, navigation: navigation))
+                let row = ItemRow(item: season, captionLines: [season.seasonTitle, season.seasonDetailLine].compactMap { $0 }, actions: actions, peek: WatchActions.peekSpec(for: season, actions: actions, navigation: navigation, webShows: appModel.webShows))
                 #if os(tvOS)
                 // The row is the button, so it has one focus stop; its actions are in the long-press menu.
                 Button { openedSeason = season } label: { row.padding(12) }

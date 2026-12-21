@@ -76,10 +76,12 @@ nonisolated struct KeychainStore: Sendable {
         return try JSONDecoder().decode(type, from: data)
     }
 
-    /// Removes the value stored for an account, if there is one.
+    /// Removes the value stored for an account, if there is one. Nothing being stored counts as success.
     ///
     /// - Parameter account: The name the value was stored under.
-    func delete(account: String) {
-        SecItemDelete(baseQuery(account: account) as CFDictionary)
+    /// - Throws: A ``KeychainError`` if the Keychain refuses to delete it, in which case it's still there.
+    func delete(account: String) throws {
+        let status = SecItemDelete(baseQuery(account: account) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw KeychainError(status: status) }
     }
 }

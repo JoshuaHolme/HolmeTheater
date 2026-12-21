@@ -95,7 +95,7 @@ struct SearchView: View {
                     }
                     .cardLinkStyle()
                     .contextMenu { ItemActionButtons(entries: actions?.menuEntries(for: item) ?? []) }
-                    .accessibilityLabel(item.accessibilityDescription)
+                    .accessibilityLabel(appModel.webShows.displayed(item).accessibilityDescription)
                 }
             }
             .padding()

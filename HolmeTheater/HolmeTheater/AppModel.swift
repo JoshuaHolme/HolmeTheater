@@ -48,6 +48,9 @@ final class AppModel {
     /// How the user has set up the home screen.
     let homeSettings: HomeSettings
 
+    /// Which shows are web shows, shown as a feed of videos rather than seasons and episode numbers.
+    let webShows: WebShowSettings
+
     /// Which seasonal or holiday theme the app wears, if any.
     let themeSettings: ThemeSettings
 
@@ -89,12 +92,14 @@ final class AppModel {
     init(service: any MediaService) {
         let store = DownloadStore()
         self.homeSettings = HomeSettings()
+        self.webShows = WebShowSettings()
         self.themeSettings = ThemeSettings()
         self.playbackSettings = PlaybackSettings()
         self.support = SupportStore()
         self.service = OfflineFallbackMediaService(base: service, store: store)
         self.downloads = DownloadManager(service: service, store: store)
         self.sessionStore = KeychainSessionStore(keychain: KeychainStore(service: Self.keychainNamespace(for: service)))
+        downloads.webShows = webShows
     }
 
     /// Creates a model already in `state`, for SwiftUI previews and tests.
@@ -109,11 +114,13 @@ final class AppModel {
         self.state = state
         // A preview's changes stay out of the real settings.
         self.homeSettings = HomeSettings(defaults: UserDefaults(suiteName: "HomeSettingsPreviews") ?? .standard)
+        self.webShows = WebShowSettings(defaults: UserDefaults(suiteName: "WebShowSettingsPreviews") ?? .standard)
         self.themeSettings = ThemeSettings(defaults: UserDefaults(suiteName: "ThemeSettingsPreviews") ?? .standard)
         self.playbackSettings = PlaybackSettings.preview()
         self.support = SupportStore(defaults: UserDefaults(suiteName: "SupportPreviews") ?? .standard)
         self.sessionStore = sessionStore
         playbackSettings.scope = cacheScope
+        downloads.webShows = webShows
     }
 
     /// Does what the app does once at launch: picks up the saved session, starts watching for purchases and for the date
@@ -129,7 +136,7 @@ final class AppModel {
         // UI tests start each run signed out, whatever an earlier run left saved. Only ever with canned data, whose
         // saved session is kept apart from the real one (see `keychainNamespace(for:)`).
         if Self.isMockRun, ProcessInfo.processInfo.arguments.contains("-SignedOutAtLaunch") {
-            sessionStore.delete()
+            deleteSavedSession()
         }
         // Midnight, a new time zone, or the clock being set: the theme may be due to change.
         timeChanges = Task { [themeSettings] in
@@ -231,7 +238,7 @@ final class AppModel {
         playback = nil
         // The saved token goes first, so it's gone even if the app is closed before the rest finishes. The service forgets
         // the session at once and revokes it on the server without waiting.
-        sessionStore.delete()
+        deleteSavedSession()
         await service.signOut()
         // Counts learned for this account's shows.
         SeasonCountCache.shared.removeAll()
@@ -261,6 +268,16 @@ final class AppModel {
         state = newState
         downloads.accountChanged(scope: cacheScope, accessToken: session?.accessToken)
         playbackSettings.scope = cacheScope
+    }
+
+    /// Deletes the saved session. A failure is logged rather than surfaced: signing out carries on either way, and the
+    /// server revokes the token, so a session left behind can't sign anyone in.
+    private func deleteSavedSession() {
+        do {
+            try sessionStore.delete()
+        } catch {
+            Self.logger.error("Couldn't delete the saved session: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Saves the session so the next launch is already signed in. A failure only costs that convenience,

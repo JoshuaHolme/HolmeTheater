@@ -47,10 +47,11 @@ extension ShowDetailView {
     }
     #endif
 
-    /// Play, then Watch Trailer if the show has one, then the favorite button.
+    /// Play, Shuffle for a show or season, then Watch Trailer if the show has one, then the favorite button.
     func actionButtons(showsTrailerTitle: Bool, compactPlay: Bool) -> some View {
         HStack(spacing: Self.buttonSpacing) {
             playButton(compact: compactPlay)
+            shuffleButton(showsTitle: showsTrailerTitle)
             trailerButton(showsTitle: showsTrailerTitle)
             #if os(tvOS)
             detailsButton
@@ -60,6 +61,7 @@ extension ShowDetailView {
             favoriteButton
             addToPlaylistButton
             addToCollectionButton
+            webShowButton
             watchedButton
             DownloadToolbarButton(item: current, prompt: $watchState.downloadPrompt, expandsOnFocus: true)
                 .heroCircleButton()
@@ -122,7 +124,7 @@ extension ShowDetailView {
     @ToolbarContentBuilder
     var toolbarButtons: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            if showsSeasonLink || showsShowLink {
+            if showsSeasonLink || showsShowLink || canMarkWebShow {
                 Menu {
                     if showsSeasonLink, let seasonID = item.seasonID {
                         Button("Go to Season", systemImage: "rectangle.stack.fill") { openRelated(id: seasonID) }
@@ -130,11 +132,18 @@ extension ShowDetailView {
                     if showsShowLink, let seriesID = item.seriesID {
                         Button("Go to Show", systemImage: "tv") { openRelated(id: seriesID) }
                     }
+                    if canMarkWebShow {
+                        Toggle(
+                            "Web Show",
+                            systemImage: "play.rectangle.on.rectangle",
+                            isOn: Binding(get: { isMarkedWebShow }, set: { appModel.webShows.setMarked($0, showID: item.id) })
+                        )
+                    }
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
                 .tint(.primary)
-                .accessibilityLabel("Go To")
+                .accessibilityLabel(canMarkWebShow ? "More" : "Go To")
             }
 
             Button {
@@ -178,6 +187,60 @@ extension ShowDetailView {
     }
     #endif
 
+    /// Whether to offer Shuffle: on a show's or season's page that has episodes to play.
+    var canShuffle: Bool { (item.kind == .series || isSeason) && nextEpisode != nil }
+
+    /// Plays every episode of the show (or season) in a random order, one after another.
+    @ViewBuilder
+    func shuffleButton(showsTitle: Bool) -> some View {
+        if canShuffle {
+            #if os(tvOS)
+            FocusExpandingIconButton("Shuffle", systemImage: "shuffle", font: Self.heroIconFont, iconColor: .white) {
+                shuffle()
+            }
+            .disabled(isLoadingShuffle)
+            #else
+            Button {
+                shuffle()
+            } label: {
+                if showsTitle {
+                    Label("Shuffle", systemImage: "shuffle")
+                        .font(.headline)
+                } else {
+                    Image(systemName: "shuffle")
+                        .font(.headline)
+                }
+            }
+            .buttonStyle(.glass)
+            .controlSize(.large)
+            .disabled(isLoadingShuffle)
+            .accessibilityLabel("Shuffle")
+            #endif
+        }
+    }
+
+    /// Fetches the episodes, leaving out specials, shuffles them, and opens the player on the first, with the rest to follow.
+    func shuffle() {
+        guard !isLoadingShuffle else { return }
+        isLoadingShuffle = true
+        let (service, show) = (appModel.service, item)
+        Task {
+            defer { isLoadingShuffle = false }
+            do {
+                let episodes = try await service.episodes(of: show, offset: 0, limit: Self.shuffleLimit, newestFirst: false)
+                let regular = episodes.filter { $0.seasonNumber != 0 }
+                let shuffled = (regular.isEmpty ? episodes : regular).shuffled()
+                guard !shuffled.isEmpty else { return }
+                shuffledEpisodes = ShuffledEpisodes(queue: shuffled)
+            } catch {
+                watchState.errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    /// The most episodes Shuffle fetches, for a web show with thousands of videos.
+    static var shuffleLimit: Int { 5000 }
+
     /// Opens the show's trailer on the web. Hidden if it has none, and on tvOS, which has no browser.
     @ViewBuilder
     func trailerButton(showsTitle: Bool) -> some View {
@@ -200,6 +263,30 @@ extension ShowDetailView {
         }
         #endif
     }
+
+    /// Whether the user has marked the show as a web show on this device.
+    var isMarkedWebShow: Bool { appModel.webShows.isMarked(showID: item.id) }
+
+    /// Marks the show as a web show, or takes the mark off. A show the server has tagged stays one either way.
+    func toggleWebShow() {
+        appModel.webShows.setMarked(!isMarkedWebShow, showID: item.id)
+    }
+
+    #if os(tvOS)
+    /// Shows the show's videos as a feed, newest first, or as seasons. Only for a show the server hasn't tagged as one.
+    @ViewBuilder
+    var webShowButton: some View {
+        if canMarkWebShow {
+            FocusExpandingIconButton(
+                isMarkedWebShow ? "Show as Seasons" : "Show as Web Show",
+                systemImage: isMarkedWebShow ? "play.rectangle.on.rectangle.fill" : "play.rectangle.on.rectangle",
+                font: Self.heroIconFont,
+                iconColor: .white,
+                action: toggleWebShow
+            )
+        }
+    }
+    #endif
 
     /// Adds the show to the user's favorites, or takes it off.
     var favoriteButton: some View {
@@ -270,7 +357,8 @@ extension ShowDetailView {
             Button {
                 playingItem = episode
             } label: {
-                Label(isPlayableItem || compact ? episode.playButtonTitle(forShow: false) : episode.playButtonTitle(forShow: true), systemImage: "play.fill")
+                // A web show's Play button doesn't name a season and episode.
+                Label(isPlayableItem || compact || isWebShow ? episode.playButtonTitle(forShow: false) : episode.playButtonTitle(forShow: true), systemImage: "play.fill")
                     #if os(tvOS)
                     .font(.callout.weight(.semibold))
                     #else
@@ -297,4 +385,11 @@ extension ShowDetailView {
             #endif
         }
     }
+}
+
+/// What the full-screen player is opened with for Shuffle: the episodes, in the order they play.
+struct ShuffledEpisodes: Identifiable {
+    let id = UUID()
+    /// Never empty.
+    let queue: [MediaItem]
 }

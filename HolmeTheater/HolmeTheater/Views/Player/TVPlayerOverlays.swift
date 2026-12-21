@@ -237,12 +237,13 @@ private struct TVCastButtonStyle: ButtonStyle {
     }
 }
 
-/// The card offering the next episode as this one ends: its still, number and title, a countdown to starting it, and
-/// buttons to play it at once or stay.
+/// The card offering the next episode as this one ends: its still, number and title, a countdown to the end of this one,
+/// when the next starts, and buttons to play it at once or stay.
 private struct TVUpNextCard: View {
     let next: MediaItem
-    /// When the system starts the episode by itself, if the viewer does nothing.
-    let acceptanceDate: Date?
+    let webShows: WebShowSettings?
+    /// The time left in this episode, after which the next starts by itself, if the viewer does nothing.
+    let remaining: (() -> TimeInterval)?
     let accept: () -> Void
     let reject: () -> Void
 
@@ -263,7 +264,7 @@ private struct TVUpNextCard: View {
                     Text("Up Next")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                    if let line = Self.numberLine(for: next) {
+                    if let line = Self.numberLine(for: next, webShows: webShows) {
                         Text(line)
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -295,9 +296,9 @@ private struct TVUpNextCard: View {
 
                 Spacer(minLength: 0)
 
-                if let acceptanceDate {
-                    TimelineView(.periodic(from: .now, by: 0.5)) { context in
-                        let seconds = max(0, Int(acceptanceDate.timeIntervalSince(context.date).rounded(.up)))
+                if let remaining {
+                    TimelineView(.periodic(from: .now, by: 0.5)) { _ in
+                        let seconds = Int(remaining().rounded(.up))
                         Text("Playing in \(seconds)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -314,8 +315,10 @@ private struct TVUpNextCard: View {
     }
 
     /// "Season 2, Episode 4", or what's known of it.
-    private static func numberLine(for item: MediaItem) -> String? {
-        switch (item.seasonNumber, item.episodeNumber) {
+    private static func numberLine(for item: MediaItem, webShows: WebShowSettings?) -> String? {
+        // A web show's video has the day it was published instead.
+        if webShows?.hidesNumbers(of: item) == true { return item.publishedDateText }
+        return switch (item.seasonNumber, item.episodeNumber) {
         case let (season?, episode?): String(localized: "Season \(season), Episode \(episode)")
         case let (nil, episode?): String(localized: "Episode \(episode)")
         default: nil
@@ -327,12 +330,13 @@ private struct TVUpNextCard: View {
 /// behind it. Menu puts the card away, like Cancel.
 struct TVUpNextOverlay: View {
     let next: MediaItem
-    let acceptanceDate: Date
+    let webShows: WebShowSettings?
+    let remaining: () -> TimeInterval
     let accept: () -> Void
     let reject: () -> Void
 
     var body: some View {
-        TVUpNextCard(next: next, acceptanceDate: acceptanceDate, accept: accept, reject: reject)
+        TVUpNextCard(next: next, webShows: webShows, remaining: remaining, accept: accept, reject: reject)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             .padding(20)
             .onExitCommand(perform: reject)

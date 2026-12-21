@@ -21,6 +21,12 @@ struct ShowDetailView: View {
     /// The episode being played; setting it presents the full-screen player.
     @State var playingItem: MediaItem?
 
+    /// The show's episodes in a random order, while Shuffle plays them; setting it presents the full-screen player.
+    @State var shuffledEpisodes: ShuffledEpisodes?
+
+    /// Whether Shuffle is fetching the episodes, so it can't be pressed twice.
+    @State var isLoadingShuffle = false
+
     /// The episode the Play button starts. Nil until it's loaded, or if the show has no episodes.
     @State var nextEpisode: MediaItem?
 
@@ -73,6 +79,9 @@ struct ShowDetailView: View {
     /// A favorite change the server hasn't confirmed yet, shown meanwhile.
     @State var favoriteOverride: Bool?
 
+    /// What the server said about whether this is a web show, for the cases that take a lookup (see `isWebShow`).
+    @State var webShowAnswer: Bool?
+
     @Environment(\.openURL) var openURL
     @Environment(\.dynamicTypeSize) var dynamicTypeSize
 
@@ -101,6 +110,9 @@ struct ShowDetailView: View {
 
     /// The hero controls focus can be sent to. Only Play, so far.
     enum HeroControl { case play }
+
+    /// Whether focus has been sent to Play on a web show's season page, so it's only done once.
+    @State var didFocusWebSeasonPlay = false
     #endif
 
     /// How many lines a short line of the hero's text gets: two, or all it needs at accessibility sizes, where
@@ -120,6 +132,43 @@ struct ShowDetailView: View {
     /// The latest copy of the show or season. A season shows only what it has itself (genres, ratings, tagline,
     /// trailer, description, cast), with nothing borrowed from its show.
     var current: MediaItem { refreshedItem ?? item }
+
+    /// The show this page is about, or an episode's or season's show. Nil for a movie.
+    var webShowSeriesID: String? {
+        switch item.kind {
+        case .series: item.id
+        case .season, .episode: item.seriesID
+        default: nil
+        }
+    }
+
+    /// Whether the show is a web show, which has its videos as a feed, newest first, with no seasons or episode numbers. See
+    /// ``WebShowSettings``. What's known at once is used; the rest waits for the server's answer, and is a usual show until then.
+    var isWebShow: Bool {
+        guard let seriesID = webShowSeriesID else { return false }
+        return appModel.webShows.immediateAnswer(seriesID: seriesID, series: item.kind == .series ? current : nil) ?? webShowAnswer ?? false
+    }
+
+    /// Whether the user may mark this show as a web show: it's a show, and neither the server's tag nor a marked library
+    /// already makes it one.
+    var canMarkWebShow: Bool {
+        item.kind == .series && !current.hasWebShowTag && !appModel.webShows.isInMarkedLibrary(showID: item.id)
+    }
+
+    /// How a web show's videos are opened and played: selecting one plays it.
+    var webNavigation: ItemNavigation {
+        ItemNavigation(open: { openedShow = $0 }, play: { playingItem = $0 }, playsOnTap: true)
+    }
+
+    /// Looks up whether this is a web show, when it takes asking the server, again whenever a mark changes.
+    private func resolveWebShow() async {
+        guard let seriesID = webShowSeriesID else { return }
+        webShowAnswer = await appModel.webShows.isWebShow(
+            seriesID: seriesID,
+            series: item.kind == .series ? current : nil,
+            service: appModel.service
+        )
+    }
 
     var body: some View {
         ScrollView {
@@ -145,9 +194,24 @@ struct ShowDetailView: View {
                     // An episode or movie has no rows of episodes or seasons beneath it.
                 } else if isSeason {
                     // Already inside the season, so its episodes have no "Go to Season".
-                    EpisodeShelf(season: item, reloadID: reloadCount, omitting: [.season], focusesFirstUnwatched: true, open: { openedShow = $0 }, play: { playingItem = $0 })
+                    if isWebShow {
+                        // The season's videos, newest first.
+                        WebEpisodesSection(series: item, reloadID: reloadCount, navigation: webNavigation) {
+                            watchActions.actions(for: $0, navigation: webNavigation, omitting: [.season])
+                        }
+                    } else {
+                        EpisodeShelf(season: item, reloadID: reloadCount, omitting: [.season], focusesFirstUnwatched: true, open: { openedShow = $0 }, play: { playingItem = $0 })
+                    }
                 } else {
-                    SeasonsSection(item: item, reloadID: reloadCount, open: { openedShow = $0 }, play: { playingItem = $0 }) { watchActions.actions(for: $0) }
+                    SeasonsSection(
+                        item: item,
+                        reloadID: reloadCount,
+                        isWebShow: isWebShow,
+                        open: { openedShow = $0 },
+                        play: { playingItem = $0 },
+                        actions: { watchActions.actions(for: $0) },
+                        episodeActions: { watchActions.actions(for: $0, navigation: webNavigation, omitting: [.show, .season]) }
+                    )
                 }
 
                 if !specialFeatures.isEmpty {
@@ -209,6 +273,15 @@ struct ShowDetailView: View {
         // Play appears once its episode has loaded, after focus has already settled somewhere else.
         // A season's focus goes to its first unwatched episode, which its shelf asks for, so Play doesn't take it back.
         .onChange(of: nextEpisode?.id) { if !isSeason { resetFocus(in: focusNamespace) } }
+        // A web show's season has a feed rather than the shelf that takes focus, so Play takes it once it's there.
+        .task(id: isSeason && isWebShow && nextEpisode != nil) {
+            guard isSeason, isWebShow, nextEpisode != nil, !didFocusWebSeasonPlay else { return }
+            // Time for the button to lay out, and for the focus engine to settle.
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            didFocusWebSeasonPlay = true
+            focusedControl = .play
+        }
         // An episode or movie has its Play button from the first frame, and the focus engine settles on whatever
         // comes first on the page (the description) before the preference is read. Ask again once it has settled,
         // only the first time so coming back to the page doesn't take focus from where the user was.
@@ -234,6 +307,8 @@ struct ShowDetailView: View {
         }
         #endif
         .task(id: reloadCount) { await load() }
+        // Whether it's a web show, again if the user marks it or a library.
+        .task(id: "\(item.id)|\(appModel.webShows.revision)") { await resolveWebShow() }
         // How many seasons the show has, for whether an episode links to its season.
         .task {
             if isEpisode, let seriesID = item.seriesID {
@@ -244,6 +319,9 @@ struct ShowDetailView: View {
         .task(id: current.people.map(\.id)) { await preloadCastPortraits() }
         .fullScreenCover(item: $playingItem) {
             PlayerView(item: $0, onStop: { reloadCount += 1 })
+        }
+        .fullScreenCover(item: $shuffledEpisodes) { shuffled in
+            PlayerView(item: shuffled.queue[0], queue: shuffled.queue, onStop: { reloadCount += 1 })
         }
         .watchActionAlerts(watchActions)
         .navigationDestination(item: $openedShow) { ItemDetailView(item: $0) }

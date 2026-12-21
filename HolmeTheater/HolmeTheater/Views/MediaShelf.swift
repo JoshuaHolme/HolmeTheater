@@ -146,7 +146,7 @@ struct MediaShelf: View {
         #if os(iOS)
         // A UIKit layer over the card, so that tapping the preview can open the item. SwiftUI's preview can't.
         cardBody(for: item)
-            .peekAndPop(WatchActions.peekSpec(for: item, actions: actions, navigation: navigation))
+            .peekAndPop(WatchActions.peekSpec(for: item, actions: actions, navigation: navigation, webShows: appModel.webShows))
         #else
         Button { navigation.tap(item) } label: {
             cardBody(for: item)

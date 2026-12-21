@@ -191,10 +191,10 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable, Codable {
     let seriesTitle: String?
 
     /// An episode's season number.
-    let seasonNumber: Int?
+    var seasonNumber: Int?
 
     /// An episode's number within its season.
-    let episodeNumber: Int?
+    var episodeNumber: Int?
 
     /// For an extra: what kind it is, e.g. "Behind the Scenes". `nil` for anything else, or if the server doesn't say.
     var extraLabel: String? = nil
@@ -281,6 +281,21 @@ nonisolated struct MediaItem: Identifiable, Hashable, Sendable, Codable {
     /// For an item listed in a playlist: this entry's ID in the playlist, which is what removing it needs. The same item can
     /// be in a playlist more than once, so this differs from ``id``. `nil` for anything not fetched as part of a playlist.
     var playlistEntryID: String? = nil
+
+    /// The tags set on the item on the server, e.g. "web show". Optional so items saved before this existed still decode.
+    var tags: [String]? = nil
+}
+
+extension MediaItem {
+    /// Whether the server's tags mark this as a web show: a series of videos from YouTube or a similar site, shown as a
+    /// feed of videos by date rather than as seasons. Case, spaces, hyphens and underscores don't matter, so "Web Show",
+    /// "web-show" and "webshow" all count.
+    nonisolated var hasWebShowTag: Bool {
+        (tags ?? []).contains { tag in
+            let name = tag.lowercased().filter { $0 != " " && $0 != "-" && $0 != "_" }
+            return name == "webshow" || name == "webshows"
+        }
+    }
 }
 
 /// A chapter of a movie or episode, as the server lists it.

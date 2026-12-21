@@ -23,10 +23,10 @@ nonisolated struct ClientIdentity: Sendable {
     ///
     /// This reads UIKit state, so it has to run on the main actor.
     ///
+    /// - Parameter defaults: Where the device ID is kept. Tests pass their own, so they never change the app's.
     /// - Returns: The app's name and version, this device's name, and its persistent device ID.
     @MainActor
-    static func current() -> ClientIdentity {
-        let defaults = UserDefaults.standard
+    static func current(defaults: UserDefaults = .standard) -> ClientIdentity {
         let deviceIDKey = "ClientIdentity.deviceID"
         let deviceID = defaults.string(forKey: deviceIDKey) ?? {
             let new = UUID().uuidString

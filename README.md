@@ -16,6 +16,7 @@ Holme Theater is an independent project and is not affiliated with or endorsed b
 
 - **Home:** Continue Watching, Next Up, and recently added items, with sections you can reorder, hide, or combine, and an optional featured carousel
 - **Browsing:** movie and TV libraries, collections, playlists, genres, cast and crew pages, and search
+- **Web shows:** series of videos from YouTube and similar sites, listed by date instead of season and episode numbers. Add the tag `web show` to a show on your server, or mark a show or TV library in the app
 - **Playback:** AVPlayer, playing files directly when it can and asking the server to remux or transcode to HLS when it can't
 - **Player:** skip intros, recaps, credits, and previews; chapters; audio track, subtitle, speed, and quality selection; Picture in Picture and AirPlay; autoplay of the next episode
 - **Subtitles:** WebVTT, styled SSA/ASS, and image-based PGS are drawn by the app; other image formats are burned in by the server

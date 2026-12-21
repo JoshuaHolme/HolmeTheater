@@ -129,7 +129,7 @@ struct ShelfListView: View {
     /// each shows its number and air date instead of "Season 1 Episode 3".
     private func captionLines(for item: MediaItem) -> [String]? {
         guard case .episodes = destination, item.kind == .episode else { return nil }
-        return [item.title, item.episodeAirLine].compactMap { $0 }
+        return [item.title, appModel.webShows.displayed(item).episodeAirLine].compactMap { $0 }
     }
 
     /// The menu links to leave out: a list of a season's episodes is inside that season, and maybe the show.
@@ -149,7 +149,7 @@ struct ShelfListView: View {
                 // Built once and shared by the "more" menu and the long-press menu.
                 let actions = watchActions.actions(for: item, navigation: navigation, omitting: omittedLinks)
                 tvTarget(for: item, actions: actions) {
-                    ItemRow(item: item, captionLines: captionLines(for: item), actions: actions, peek: WatchActions.peekSpec(for: item, actions: actions, navigation: navigation))
+                    ItemRow(item: item, captionLines: captionLines(for: item), actions: actions, peek: WatchActions.peekSpec(for: item, actions: actions, navigation: navigation, webShows: appModel.webShows))
                 }
             }
 
@@ -175,7 +175,7 @@ struct ShelfListView: View {
                     ForEach(items) { item in
                         let actions = watchActions.actions(for: item, navigation: navigation, omitting: omittedLinks)
                         tvTarget(for: item, actions: actions) {
-                            ShelfGridCard(item: item, actions: actions, captionLines: captionLines(for: item), peek: WatchActions.peekSpec(for: item, actions: actions, navigation: navigation))
+                            ShelfGridCard(item: item, actions: actions, captionLines: captionLines(for: item), peek: WatchActions.peekSpec(for: item, actions: actions, navigation: navigation, webShows: appModel.webShows))
                         }
                     }
                 }
@@ -200,7 +200,7 @@ struct ShelfListView: View {
         .contextMenu {
             ItemActionButtons(entries: actions?.menuEntries(for: item) ?? [])
         }
-        .accessibilityLabel(item.accessibilityDescription)
+        .accessibilityLabel(appModel.webShows.displayed(item).accessibilityDescription)
         #else
         content()
         #endif

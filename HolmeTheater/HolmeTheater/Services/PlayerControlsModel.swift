@@ -101,6 +101,12 @@ final class PlayerControlsModel {
         self.duration = runtime ?? 0
     }
 
+    /// Stops watching the player if the controls are released without ``stop()``, so the time observer isn't left on
+    /// the player (which outlives them; see `AppModel.playback`) and the background watch doesn't run forever.
+    isolated deinit {
+        stop()
+    }
+
     /// Starts watching the player. Pair with ``stop()``.
     func start() {
         guard timeObserver == nil else { return }

@@ -326,7 +326,8 @@ struct HomeHeroCarousel<Header: View>: View {
             HStack(spacing: 24) {
                 if let target = playTargets[item.id] {
                     Button { play(target) } label: {
-                        Label(target.playButtonTitle(forShow: item.kind == .series), systemImage: "play.fill")
+                        // A web show's Play button doesn't name a season and episode.
+                        Label(target.playButtonTitle(forShow: item.kind == .series && !appModel.webShows.hidesNumbers(of: target)), systemImage: "play.fill")
                             .font(.callout.weight(.semibold))
                     }
                     // The same bordered style as More Info and the item pages' buttons, so it takes the theme's color when
@@ -335,6 +336,9 @@ struct HomeHeroCarousel<Header: View>: View {
                     // A pill: fully round ends, not just rounded corners.
                     .buttonBorderShape(.capsule)
                     .focused($heroFocus, equals: .play)
+                    .task(id: "\(target.seriesID ?? "")|\(appModel.webShows.revision)") {
+                        await appModel.webShows.resolve(target, service: appModel.service)
+                    }
                 }
 
                 // Just an icon, as in the Apple TV app; the label is for VoiceOver.
@@ -597,6 +601,8 @@ private struct HeroPage: View, Equatable {
     let open: (MediaItem) -> Void
     let play: (MediaItem) -> Void
 
+    @Environment(AppModel.self) private var appModel
+
     var body: some View {
         Color.black
             .overlay {
@@ -637,7 +643,7 @@ private struct HeroPage: View, Equatable {
             .overlay {
                 Button { open(item) } label: { Color.clear.contentShape(Rectangle()) }
                     .cardLinkStyle()
-                    .accessibilityLabel(item.accessibilityDescription)
+                    .accessibilityLabel(appModel.webShows.displayed(item).accessibilityDescription)
                     .accessibilityHint("Opens the details")
             }
             #endif
@@ -654,6 +660,8 @@ private struct HeroPage: View, Equatable {
 /// carousel shows one of these over the artwork, rather than each page carrying its own, so it can fade between items
 /// while the artwork slides.
 private struct HeroDetails: View {
+    @Environment(AppModel.self) private var appModel
+
     let item: MediaItem
     let playTarget: MediaItem?
     let safeArea: EdgeInsets
@@ -735,7 +743,8 @@ private struct HeroDetails: View {
             HStack(spacing: 12) {
                 if let playTarget {
                     Button { play(playTarget) } label: {
-                        Label(playTarget.playButtonTitle(forShow: item.kind == .series), systemImage: "play.fill")
+                        // A web show's Play button doesn't name a season and episode.
+                        Label(playTarget.playButtonTitle(forShow: item.kind == .series && !appModel.webShows.hidesNumbers(of: playTarget)), systemImage: "play.fill")
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(.black)
                             // As wide as its text ("Play First Episode" is longer than "Play"), and no narrower than a
@@ -746,6 +755,9 @@ private struct HeroDetails: View {
                             .background(.white, in: .capsule)
                     }
                     .buttonStyle(.plain)
+                    .task(id: "\(playTarget.seriesID ?? "")|\(appModel.webShows.revision)") {
+                        await appModel.webShows.resolve(playTarget, service: appModel.service)
+                    }
                 }
             }
             .padding(.top, 4)

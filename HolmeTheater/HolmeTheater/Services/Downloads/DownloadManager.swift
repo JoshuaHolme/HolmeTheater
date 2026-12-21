@@ -48,6 +48,9 @@ final class DownloadManager {
     /// Set when something couldn't be started, to show in an alert. The owner clears it.
     var errorMessage: String?
 
+    /// Says which shows are web shows, so the Live Activity can leave out their episode numbers. Set by the app model.
+    @ObservationIgnored var webShows: WebShowSettings?
+
     @ObservationIgnored let store: DownloadStore
 
     /// The server itself, not the offline-aware wrapper: a download has to come from the server.

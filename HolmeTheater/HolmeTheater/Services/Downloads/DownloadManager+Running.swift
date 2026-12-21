@@ -266,8 +266,11 @@ extension DownloadManager {
             let subtitleFiles = await saveSubtitles(of: info, in: directory)
             try Task.checkCancellation()
 
-            // The token goes in a header rather than the URL, out of the server's logs.
-            let request = await service.authorizedRequest(for: info.url)
+            // The token goes in a header rather than the URL, out of the server's logs. Background sessions follow
+            // redirects without asking, so the file's final address is found first: the token only goes with the request
+            // if that's still the server.
+            let request = await service.authorizedRequest(for: await resolvingRedirects(info.url))
+            try Task.checkCancellation()
 
             // The URLs aren't needed once the files are saved: those stand in for them when it plays (see
             // `DownloadStore.localPlayback`).
@@ -297,6 +300,19 @@ extension DownloadManager {
             guard isStillPreparing(key) else { return }
             fail(key: key, error.localizedDescription)
         }
+    }
+
+    /// Where `url` ends up after any redirects, found with a `HEAD` request on ``detailsSession``, whose delegate
+    /// (``SameOriginAuthorization``) drops the token on a redirect to anywhere other than the server. `url` itself if
+    /// the request fails, as it does when there's no network.
+    ///
+    /// A background session follows redirects without asking its delegate, so a transfer started straight at `url` would
+    /// take the token with it to a CDN or proxy the server redirected to.
+    private func resolvingRedirects(_ url: URL) async -> URL {
+        var head = await service.authorizedRequest(for: url)
+        head.httpMethod = "HEAD"
+        guard let (_, response) = try? await detailsSession.data(for: head), let final = response.url else { return url }
+        return final
     }
 
     /// Starts a prepared download's transfer. Call only straight after `isStillPreparing`, with nothing awaited between.
@@ -396,9 +412,13 @@ extension DownloadManager {
         #endif
         #if os(iOS)
         let members = records.filter { batch.contains($0.id) }
-        guard let progress = DownloadBatchProgress(members: members) else {
+        guard var progress = DownloadBatchProgress(members: members) else {
             endActivity()
             return
+        }
+        // A web show's episode has its date in place of its numbers.
+        if members.count == 1, let only = members.first, let webShows {
+            progress.subtitle = webShows.subtitle(for: only.item)
         }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         if !force, Date.now.timeIntervalSince(lastActivityUpdate) < 1 { return }

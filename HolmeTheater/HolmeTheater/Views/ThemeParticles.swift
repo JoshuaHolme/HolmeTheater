@@ -40,14 +40,14 @@ struct ThemeParticles: View {
                 } symbols: {
                     // Each piece is drawn once here and reused for every particle that shows it: sharp, and softened
                     // for the ones passing in front, so nothing is blurred frame by frame. Padded so the blur isn't cut off.
-                    ForEach(effect.pieces.indices, id: \.self) { index in
+                    ForEach(IndexedPiece.all(in: effect)) { indexed in
                         if layer == .front {
-                            PieceView(piece: effect.pieces[index]).tag(index)
+                            PieceView(piece: indexed.piece).tag(indexed.index)
                         } else {
-                            PieceView(piece: effect.pieces[index])
+                            PieceView(piece: indexed.piece)
                                 .padding(6)
                                 .blur(radius: 2)
-                                .tag(effect.pieces.count + index)
+                                .tag(effect.pieces.count + indexed.index)
                         }
                     }
                 }
@@ -61,6 +61,19 @@ struct ThemeParticles: View {
             .onAppear { isVisible = true }
             .onDisappear { isVisible = false }
         }
+    }
+}
+
+/// One of an effect's pieces and its place among them, which is what its symbol is tagged with. Identified by both, so
+/// a new theme's pieces get views of their own rather than taking over the old theme's at the same places.
+private struct IndexedPiece: Hashable, Identifiable {
+    let index: Int
+    let piece: ThemeEffect.Piece
+
+    var id: Self { self }
+
+    static func all(in effect: ThemeEffect) -> [IndexedPiece] {
+        effect.pieces.enumerated().map { IndexedPiece(index: $0.offset, piece: $0.element) }
     }
 }
 

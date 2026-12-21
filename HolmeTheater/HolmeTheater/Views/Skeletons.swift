@@ -21,7 +21,9 @@ struct SkeletonBlock: View {
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var sweeping = false
+
+    /// How long the light takes to cross a block.
+    private static let sweepDuration: TimeInterval = 1.4
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius)
@@ -29,27 +31,29 @@ struct SkeletonBlock: View {
             .fill(Color.secondary.opacity(0.2))
             .overlay {
                 if !reduceMotion {
-                    GeometryReader { proxy in
-                        LinearGradient(
-                            colors: [.clear, .white.opacity(0.18), .clear],
-                            startPoint: .leading,
-                            endPoint: .trailing
-                        )
-                        .frame(width: proxy.size.width * 0.6)
-                        // From just off the leading edge to just past the trailing one.
-                        .offset(x: sweeping ? proxy.size.width : -proxy.size.width * 0.6)
-                        // Only the sweep itself repeats. Started with `withAnimation`, the repeating animation was on the
-                        // whole transaction and also carried the block's own position, so when the layout changed (turning
-                        // the device) the placeholders slid and looped back instead of moving once.
-                        .animation(.linear(duration: 1.4).repeatForever(autoreverses: false), value: sweeping)
+                    // Placed from the clock on each frame rather than by a repeating animation. A repeating animation also
+                    // repeated whatever else changed when it started, such as the block's size as the screen settled at
+                    // launch, so the light kept sliding back to where the block used to be, with hard edges. Every block
+                    // reads the same clock, so their sweeps move together.
+                    TimelineView(.animation) { context in
+                        let progress = context.date.timeIntervalSinceReferenceDate
+                            .truncatingRemainder(dividingBy: Self.sweepDuration) / Self.sweepDuration
+                        GeometryReader { proxy in
+                            let width = proxy.size.width
+                            LinearGradient(
+                                colors: [.clear, .white.opacity(0.18), .clear],
+                                startPoint: .leading,
+                                endPoint: .trailing
+                            )
+                            .frame(width: width * 0.6)
+                            // From just off the leading edge to just past the trailing one.
+                            .offset(x: -width * 0.6 + progress * width * 1.6)
+                        }
                     }
+                    .allowsHitTesting(false)
                 }
             }
             .clipShape(shape)
-            .onAppear {
-                guard !reduceMotion else { return }
-                sweeping = true
-            }
     }
 }
 

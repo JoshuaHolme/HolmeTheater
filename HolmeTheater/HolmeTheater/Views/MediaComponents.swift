@@ -149,12 +149,16 @@ extension MediaItem {
     var episodeAirLine: String? {
         var parts: [String] = []
         if let episodeNumber { parts.append(String(localized: "Episode \(episodeNumber)")) }
-        if let airDate {
-            // A calendar date stored at midnight UTC, so it's read in UTC or it can land on the day before.
-            let utc = TimeZone(identifier: "UTC") ?? .gmt
-            parts.append(airDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: utc)))
-        }
+        if let publishedDateText { parts.append(publishedDateText) }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// e.g. "Jan 5, 2001": the day an episode aired or a web video was published. Nil if it isn't known.
+    var publishedDateText: String? {
+        guard let airDate else { return nil }
+        // A calendar date stored at midnight UTC, so it's read in UTC or it can land on the day before.
+        let utc = TimeZone(identifier: "UTC") ?? .gmt
+        return airDate.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: utc))
     }
 
     /// Whether to show the watched checkmark. An item that's partly watched (it has a resume position) is in
@@ -233,7 +237,8 @@ extension MediaItem {
         }
     }
 
-    /// What VoiceOver reads for an item's card or row: its caption, then how much of it has been watched.
+    /// What VoiceOver reads for an item's card or row: its caption, then how much of it has been watched. For an episode,
+    /// read it from ``WebShowSettings/displayed(_:)``'s copy, so a web show's is read with its date, not its numbers.
     var accessibilityDescription: String {
         var parts = captionLines
         if showsWatchedBadge {
@@ -322,6 +327,8 @@ extension View {
 /// its bottom edge, and the item's caption beneath. It doesn't act on taps itself; see `peek`.
 struct ShelfGridCard: View {
     let item: MediaItem
+
+    @Environment(AppModel.self) private var appModel: AppModel?
     var actions: ItemRowActions?
 
     /// Lines to show instead of the item's usual caption.
@@ -393,7 +400,7 @@ struct ShelfGridCard: View {
                     .accessibilityHidden(true)
             }
 
-            if let status = item.gridStatusLine {
+            if let status = (appModel?.webShows.displayed(item) ?? item).gridStatusLine {
                 Text(status)
                     .lineLimit(1)
                     // The progress bar gives up its room before the text truncates.

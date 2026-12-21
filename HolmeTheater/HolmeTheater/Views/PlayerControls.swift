@@ -378,6 +378,10 @@ struct PlayerControlsView: View {
 
     private var showLine: String? {
         guard item.kind == .episode, let series = item.seriesTitle else { return item.extraLabel }
+        // A web show's video has a date, not a season and episode.
+        if appModel.webShows.hidesNumbers(of: item) {
+            return [series, item.publishedDateText].compactMap { $0 }.joined(separator: " · ")
+        }
         guard let season = item.seasonNumber, let episode = item.episodeNumber else { return series }
         return "\(series) · S\(season), E\(episode)"
     }
