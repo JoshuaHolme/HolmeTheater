@@ -256,6 +256,9 @@ final class AppModel {
         SeasonCountCache.shared.removeAll()
         // So the next person on a shared device doesn't see the previous user's artwork or profile picture.
         ImageCache.shared.removeAll()
+        #if os(tvOS)
+        LogoTrimmer.removeAll()
+        #endif
         // Responses kept by the shared session, which earlier versions fetched subtitles with: their URLs carry the
         // access token.
         URLCache.shared.removeAllCachedResponses()

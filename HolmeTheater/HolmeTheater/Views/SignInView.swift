@@ -20,6 +20,11 @@ struct SignInView: View {
     @State private var isDiscovering = false
     /// Bumped to search the network again.
     @State private var discoverySearch = 0
+    /// When coming back to the app last started a search, so going back and forth doesn't search over and over.
+    @State private var lastActivationSearch: ContinuousClock.Instant?
+    /// The address last filled in from a found server, as opposed to typed. Picking a server isn't asking for plain
+    /// HTTP, so the user is still asked before an unencrypted connection is used.
+    @State private var discoveredAddress: String?
 
     /// The server the address was last checked against; cleared when the address changes. Connecting is part of
     /// signing in, so the user never has to do it as a step of its own.
@@ -33,6 +38,11 @@ struct SignInView: View {
     /// The running Quick Connect flow; non-nil from tapping the button until it finishes or is cancelled.
     @State private var quickConnectTask: Task<Void, Never>?
     @State private var isWorking = false
+    /// Whether a sign-in is under way, from pressing a sign-in button until it's done or asking about encryption.
+    @State private var isSigningIn = false
+    /// The connect in progress and the address it's for, so connecting again to the same address waits for it rather
+    /// than starting another, which would make the first one fail.
+    @State private var connecting: (address: String, task: Task<Error?, Never>)?
     @State private var errorMessage: String?
 
     /// The server's own look for this screen, if it has set one up. Cleared when the address changes.
@@ -54,7 +64,7 @@ struct SignInView: View {
     private var trimmedAddress: String { address.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     /// Whether the user typed `http://` or `https://` themselves, in which case that's what's used as it is.
-    private var typedScheme: Bool { trimmedAddress.contains("://") }
+    private var typedScheme: Bool { SignInRules.typedScheme(trimmedAddress, discoveredAddress: discoveredAddress) }
 
     /// The iPhone and iPad layout: a grouped form.
     private var iosForm: some View {
@@ -209,7 +219,10 @@ struct SignInView: View {
             // The first search runs while the system is asking for local network access, so it finds nothing until
             // that's allowed. Coming back from the question (or from Settings) tries again.
             .onChange(of: scenePhase) {
-                if scenePhase == .active, discovered.isEmpty, !isDiscovering { discoverySearch += 1 }
+                guard scenePhase == .active, discovered.isEmpty, !isDiscovering,
+                      SignInRules.searchesOnActivation(lastSearch: lastActivationSearch, now: .now) else { return }
+                lastActivationSearch = .now
+                discoverySearch += 1
             }
             .onChange(of: address) {
                 // A different address means a different server; start over.
@@ -434,6 +447,7 @@ struct SignInView: View {
     /// Fills in a found server's address and connects to it, so its name and branding show straight away.
     private func choose(_ server: DiscoveredServer) {
         address = server.address.absoluteString
+        discoveredAddress = address
         connectNow()
     }
 
@@ -458,7 +472,15 @@ struct SignInView: View {
         var found: [DiscoveredServer] = []
         for await server in appModel.discoverServers() {
             found.replaceOrAppend(server)
+            let previous = discovered.first { $0.id == server.id }
             discovered.replaceOrAppend(server)
+            // A better address for the server the user picked, before they've started signing in, takes its place.
+            if let previous, SignInRules.followsUpgrade(
+                from: previous, to: server, address: trimmedAddress,
+                isSigningIn: isSigningIn || quickConnectTask != nil || pendingMethod != nil
+            ) {
+                choose(server)
+            }
         }
         // Cancelled when the screen goes away; nothing left to update then.
         if !Task.isCancelled {
@@ -472,11 +494,17 @@ struct SignInView: View {
     private func signIn(using method: Method) async {
         errorMessage = nil
         isWorking = true
-        defer { isWorking = false }
+        isSigningIn = true
+        defer {
+            isWorking = false
+            isSigningIn = false
+        }
 
         guard await connectIfNeeded() else { return }
 
-        if let server, server.url.scheme?.lowercased() == "http", !typedScheme, !allowsUnencrypted {
+        if let server, SignInRules.asksBeforeUnencrypted(
+            serverURL: server.url, typedScheme: typedScheme, allowsUnencrypted: allowsUnencrypted
+        ) {
             pendingMethod = method
             return
         }
@@ -489,21 +517,44 @@ struct SignInView: View {
 
     /// Connects to the typed address, if it hasn't been, and looks up the server's branding. Returns whether there's a
     /// server to sign in to; if not, `errorMessage` says why.
+    ///
+    /// Asked again for the same address while connecting, it waits for that connect rather than starting another:
+    /// the service lets only its latest connect finish, so the first would fail and show an error even though the
+    /// second worked.
     private func connectIfNeeded(reportsErrors: Bool = true) async -> Bool {
         guard server == nil else { return true }
         let submitted = address
+        let task: Task<Error?, Never>
+        if let connecting, connecting.address == submitted {
+            task = connecting.task
+        } else {
+            task = Task { await connect(to: submitted) }
+            connecting = (submitted, task)
+        }
+        let error = await task.value
+        if connecting?.task == task { connecting = nil }
+
+        // The address was edited while connecting, so this result belongs to the old one.
+        guard address == submitted else { return false }
+        if let error {
+            // Superseded rather than failed: whatever superseded it reports for itself.
+            if reportsErrors, !(error is CancellationError) { errorMessage = error.localizedDescription }
+            return false
+        }
+        return server != nil
+    }
+
+    /// Connects to `submitted` and looks up its branding. Returns the error if it couldn't connect.
+    private func connect(to submitted: String) async -> Error? {
         do {
             let connected = try await appModel.connect(to: submitted)
-            // The address was edited while connecting, so this result belongs to the old one.
-            guard address == submitted else { return false }
+            guard address == submitted else { return CancellationError() }
             server = connected
             let fetched = await appModel.service.serverBranding()
             if address == submitted { branding = fetched }
-            return address == submitted
+            return nil
         } catch {
-            guard address == submitted else { return false }
-            if reportsErrors { errorMessage = error.localizedDescription }
-            return false
+            return error
         }
     }
 
@@ -543,7 +594,43 @@ struct SignInView: View {
         .environment(AppModel.preview(signedIn: false))
 }
 
-private extension [DiscoveredServer] {
+/// The sign-in screen's decisions, apart from the view so they can be tested.
+nonisolated enum SignInRules {
+    /// How long after coming back to the app started a search another return to it doesn't start one.
+    static let activationSearchInterval: Duration = .seconds(30)
+
+    /// Whether the user chose the address's scheme themselves: they typed one, rather than it being filled in from a
+    /// found server.
+    static func typedScheme(_ address: String, discoveredAddress: String?) -> Bool {
+        address.contains("://") && address != discoveredAddress
+    }
+
+    /// Whether to ask before signing in to `serverURL`: it's plain HTTP, and the user neither typed `http://` nor has
+    /// already said yes.
+    static func asksBeforeUnencrypted(serverURL: URL, typedScheme: Bool, allowsUnencrypted: Bool) -> Bool {
+        serverURL.scheme?.lowercased() == "http" && !typedScheme && !allowsUnencrypted
+    }
+
+    /// Whether coming back to the app should search again, given when doing so last did.
+    static func searchesOnActivation(lastSearch: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Bool {
+        guard let lastSearch else { return true }
+        return now - lastSearch >= activationSearchInterval
+    }
+
+    /// Whether a found server's better address should replace the one in the address field: it's the server the field
+    /// points at, at a new address, and nobody's signing in to it yet.
+    static func followsUpgrade(
+        from previous: DiscoveredServer,
+        to server: DiscoveredServer,
+        address: String,
+        isSigningIn: Bool
+    ) -> Bool {
+        previous.id == server.id && previous.address != server.address
+            && address == previous.address.absoluteString && !isSigningIn
+    }
+}
+
+extension [DiscoveredServer] {
     /// Puts `server` in place of the one with its ID, or at the end if there isn't one.
     mutating func replaceOrAppend(_ server: DiscoveredServer) {
         if let index = firstIndex(where: { $0.id == server.id }) {

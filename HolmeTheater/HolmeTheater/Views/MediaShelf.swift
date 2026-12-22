@@ -222,7 +222,8 @@ struct MediaShelf: View {
             .accessibilityAddTraits(.isHeader)
         #else
         if let onHeadingTap {
-            ShelfHeadingLink(title: LocalizedStringKey(title), action: onHeadingTap)
+            // Interpolated, so a title with a server's name in it is shown as it is, not read as Markdown.
+            ShelfHeadingLink(title: "\(title)", action: onHeadingTap)
                 .accessibilityLabel("\(title), show all")
         } else if let destination {
             NavigationLink(value: destination) {

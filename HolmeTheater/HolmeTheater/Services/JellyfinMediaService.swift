@@ -79,10 +79,16 @@ actor JellyfinMediaService: MediaService {
     /// Where small things learned from the server are kept between launches, such as what On This Day found.
     let defaults: UserDefaults
 
-    /// - Parameter defaults: Tests pass their own, so they never touch the app's.
-    init(identity: ClientIdentity, defaults: UserDefaults = .standard) {
+    /// How the SDK's clients make their requests. Tests pass one that answers for the server.
+    private let sessionConfiguration: URLSessionConfiguration
+
+    /// - Parameters:
+    ///   - defaults: Tests pass their own, so they never touch the app's.
+    ///   - sessionConfiguration: Tests pass one with a stand-in for the server.
+    init(identity: ClientIdentity, defaults: UserDefaults = .standard, sessionConfiguration: URLSessionConfiguration = .default) {
         self.identity = identity
         self.defaults = defaults
+        self.sessionConfiguration = sessionConfiguration
     }
 
     // MARK: - Connection & auth
@@ -250,14 +256,17 @@ actor JellyfinMediaService: MediaService {
 
     /// Builds an SDK client for `url`, identifying this app and device to the server.
     private func makeClient(url: URL, accessToken: String?) -> JellyfinClient {
-        JellyfinClient(configuration: .init(
-            url: url,
-            accessToken: accessToken,
-            client: identity.name,
-            deviceName: identity.deviceName,
-            deviceID: identity.deviceID,
-            version: identity.version
-        ))
+        JellyfinClient(
+            configuration: .init(
+                url: url,
+                accessToken: accessToken,
+                client: identity.name,
+                deviceName: identity.deviceName,
+                deviceID: identity.deviceID,
+                version: identity.version
+            ),
+            sessionConfiguration: sessionConfiguration
+        )
     }
 
     /// The client from `connect(to:)`/`restore(_:)`, which may not be signed in yet.

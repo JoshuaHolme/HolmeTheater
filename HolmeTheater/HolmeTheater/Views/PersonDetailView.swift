@@ -439,7 +439,10 @@ struct WebPageView: UIViewRepresentable {
     let url: URL
 
     func makeUIView(context: Context) -> WKWebView {
-        let view = WKWebView()
+        // A peek is only a look: nothing the site stores (cookies, its own storage) outlives it.
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: configuration)
         view.load(URLRequest(url: url))
         return view
     }

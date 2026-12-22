@@ -69,17 +69,58 @@ nonisolated enum ServerDiscovery {
         }
     }
 
+    // MARK: - Searching
+
+    /// Passes on a server a search found, and how it found it.
+    typealias Report = @Sendable (DiscoveredServer, Source) -> Void
+
+    /// One way of looking for servers. It reports each as it's found, and stops when its task is cancelled.
+    typealias Search = @Sendable (_ report: @escaping Report) async -> Void
+
     /// Asks the network for servers, yielding each one as it's found, and finishes after `timeout`. A server comes
     /// again whenever a better address for it turns up (see `Source`). Cancelling the task that's iterating stops it
     /// early.
-    static func servers(timeout: Duration = .seconds(6)) -> AsyncStream<DiscoveredServer> {
+    static func servers(timeout: Duration = .seconds(7)) -> AsyncStream<DiscoveredServer> {
+        let fetcher = PublicInfoFetcher()
+        return stream(
+            timeout: timeout,
+            searches: [
+                { report in await searchUDP(report: report, fetcher: fetcher) },
+                { report in await probeWebPorts(report: report, fetcher: fetcher) }
+            ],
+            onFinish: { fetcher.invalidate() }
+        )
+    }
+
+    /// Runs `searches` together, yielding what they find, until they've all ended or `timeout` passes, whichever is
+    /// first; then cancels whatever's still going, and finishes. Cancelling the task iterating the stream ends it early.
+    static func stream(
+        timeout: Duration,
+        searches: [Search],
+        onFinish: @escaping @Sendable () -> Void = {}
+    ) -> AsyncStream<DiscoveredServer> {
         AsyncStream { continuation in
-            let results = Results(continuation)
+            let results = Results { continuation.yield($0) }
             let task = Task.detached(priority: .userInitiated) {
-                await withTaskGroup(of: Void.self) { group in
-                    group.addTask { search(timeout: timeout) { results.found($0, from: .reply) } }
-                    group.addTask { await probeWebPorts(timeout: timeout) { results.found($0, from: $1) } }
+                await withTaskGroup(of: Bool.self) { group in
+                    for search in searches {
+                        group.addTask {
+                            await search { results.found($0, from: $1) }
+                            return false
+                        }
+                    }
+                    // Returns true, to tell it apart from the searches. A cancelled sleep ends early, which is the same.
+                    group.addTask {
+                        try? await Task.sleep(for: timeout)
+                        return true
+                    }
+                    var running = searches.count
+                    while running > 0, let isTimer = await group.next(), !isTimer {
+                        running -= 1
+                    }
+                    group.cancelAll()
                 }
+                onFinish()
                 continuation.finish()
             }
             continuation.onTermination = { _ in task.cancel() }
@@ -92,30 +133,33 @@ nonisolated enum ServerDiscovery {
         case reply
         /// Where the web probe reached it, over plain HTTP.
         case probe
-        /// The HTTPS address the server reports for itself, once it's answered there as the same server, with a
-        /// certificate the system trusts.
+        /// An HTTPS address the server gave for itself, once it's answered there as the same server, with a certificate
+        /// the system trusts.
         case secure
 
         static func < (a: Source, b: Source) -> Bool { a.rawValue < b.rawValue }
     }
 
-    /// What's been yielded so far, so each server comes once, or again when a better address for it turns up.
-    private final class Results: Sendable {
-        private let continuation: AsyncStream<DiscoveredServer>.Continuation
-        /// Where each yielded server's address came from, by server ID.
+    /// What's been passed on so far, so each server comes once, or again when a better address for it turns up.
+    final class Results: Sendable {
+        private let yield: @Sendable (DiscoveredServer) -> Void
+        /// Where each server's address came from, by server ID.
         private let yielded = Mutex<[String: Source]>([:])
 
-        init(_ continuation: AsyncStream<DiscoveredServer>.Continuation) { self.continuation = continuation }
+        init(_ yield: @escaping @Sendable (DiscoveredServer) -> Void) { self.yield = yield }
 
         func found(_ server: DiscoveredServer, from source: Source) {
-            let isBetter = yielded.withLock { yielded in
-                if let previous = yielded[server.id], previous >= source { return false }
+            yielded.withLock { yielded in
+                if let previous = yielded[server.id], previous >= source { return }
                 yielded[server.id] = source
-                return true
+                // Inside the lock, so two finds for one server can't be passed on in the opposite order to the one
+                // they were ranked in, leaving the worse address showing.
+                yield(server)
             }
-            if isBetter { continuation.yield(server) }
         }
     }
+
+    // MARK: - Reading answers
 
     /// Reads `/System/Info/Public` fetched from `url`, the server's root, into the server it describes. Only a
     /// Jellyfin server's answer counts; other things on the network may answer on the same ports.
@@ -155,112 +199,135 @@ nonisolated enum ServerDiscovery {
            subnets.contains(where: { $0.contains(sender) }) {
             components.host = dottedString(sender)
         }
-        guard let url = components.url else { return nil }
+        guard let url = components.url, let shownHost = url.host() else { return nil }
 
         let name = reply.Name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return DiscoveredServer(id: id, name: name?.isEmpty == false ? name ?? host : host, address: url)
+        return DiscoveredServer(id: id, name: name?.isEmpty == false ? name ?? shownHost : shownHost, address: url)
     }
 
-    /// The HTTPS address to try for a server, from what its `/System/Info/Public` says it's at: its published
-    /// address, when one's set up.
+    /// The HTTPS address to try for a server that gave `url` as its own, or nil if there's none worth trying.
     ///
     /// An `https` address is tried as it is. A plain `http` one with a host name is tried as `https` on the default
     /// port, since a published address typed without a scheme comes back as `http` with the server's own port, even
-    /// when it's served over HTTPS by a reverse proxy. Plain HTTP at an IP address isn't worth trying: the probe has
-    /// already reached the server that way, and in a container it's usually the container's own address anyway.
-    static func secureAddress(fromPublicInfo data: Data) -> URL? {
-        struct Info: Decodable { let LocalAddress: String? }
-        guard let string = try? JSONDecoder().decode(Info.self, from: data).LocalAddress,
-              var components = URLComponents(string: string),
+    /// when it's served over HTTPS by a reverse proxy. Plain HTTP at an IP address isn't worth trying: certificates are
+    /// issued for names, and in a container it's usually the container's own address anyway.
+    static func secureCandidate(for url: URL) -> URL? {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let host = components.host, !host.isEmpty else { return nil }
         switch components.scheme?.lowercased() {
         case "https":
-            break
+            return url
         case "http":
-            // IPv4 and IPv6 literals; certificates are issued for names.
+            // IPv4 and IPv6 literals.
             guard ipv4(host) == nil, !host.contains(":") else { return nil }
             components.scheme = "https"
             components.port = nil
+            return components.url
         default:
             return nil
         }
-        return components.url
+    }
+
+    /// The HTTPS address to try for a server, from what its `/System/Info/Public` says it's at: its published
+    /// address, when one's set up. See ``secureCandidate(for:)``.
+    static func secureAddress(fromPublicInfo data: Data) -> URL? {
+        struct Info: Decodable { let LocalAddress: String? }
+        guard let string = try? JSONDecoder().decode(Info.self, from: data).LocalAddress,
+              let url = URL(string: string) else { return nil }
+        return secureCandidate(for: url)
+    }
+
+    /// `server` at `candidate`, if it answers there as the same server; nil otherwise, or if there's no candidate.
+    ///
+    /// Only the same server counts: the address it gives could point anywhere, and anything on the network can claim
+    /// to be a server. `fetch` gets `/System/Info/Public` from a server's root, with the system's usual certificate
+    /// trust, so an address the app couldn't sign in at is never offered.
+    static func verified(
+        _ server: DiscoveredServer,
+        at candidate: URL?,
+        fetch: (URL) async -> Data?
+    ) async -> DiscoveredServer? {
+        guard let candidate, candidate != server.address,
+              let data = await fetch(candidate),
+              let answer = Self.server(fromPublicInfo: data, at: candidate),
+              answer.id == server.id else { return nil }
+        return DiscoveredServer(id: server.id, name: server.name, address: candidate)
     }
 
     // MARK: - Web probe
 
-    /// Asks every address on the local subnets for Jellyfin's public server info on each of `webPorts`, until all have
-    /// answered or failed, or `timeout` passes. Each server found is passed on straight away, then again at its HTTPS
-    /// address if it reports one that works.
-    private static func probeWebPorts(
-        timeout: Duration,
-        found: @escaping @Sendable (DiscoveredServer, Source) -> Void
-    ) async {
-        let hosts = Set(localSubnets().flatMap(\.sweepAddresses)).sorted()
-        let targets = webPorts.flatMap { port in
-            hosts.compactMap { URL(string: "http://\(dottedString($0)):\(port)") }
-        }
-        guard !targets.isEmpty else { return }
+    /// Fetches servers' `/System/Info/Public`: quickly from addresses on this network, and with longer for the
+    /// addresses servers give for themselves, which may go out to the internet and back in through the router.
+    struct PublicInfoFetcher: Sendable {
+        private let localSession: URLSession
+        private let secureSession: URLSession
 
-        let configuration = URLSessionConfiguration.ephemeral
-        // An address with nothing on it never answers, so the wait is short; a server on the same network answers
-        // in milliseconds.
-        configuration.timeoutIntervalForRequest = 1.2
-        configuration.timeoutIntervalForResource = 1.5
-        configuration.waitsForConnectivity = false
-        configuration.httpMaximumConnectionsPerHost = 1
-        configuration.httpCookieStorage = nil
-        configuration.urlCache = nil
-        let session = URLSession(configuration: configuration)
-        defer { session.invalidateAndCancel() }
-
-        // A published address may go out to the internet and back in through the router, so it gets longer. It's
-        // checked with the system's usual certificate trust: an address the app couldn't sign in at isn't offered.
-        let secureConfiguration = URLSessionConfiguration.ephemeral
-        secureConfiguration.timeoutIntervalForRequest = 3
-        secureConfiguration.timeoutIntervalForResource = 4
-        secureConfiguration.waitsForConnectivity = false
-        secureConfiguration.httpCookieStorage = nil
-        secureConfiguration.urlCache = nil
-        let secureSession = URLSession(configuration: secureConfiguration)
-        defer { secureSession.invalidateAndCancel() }
-
-        // Whichever ends first, the probes or the time allowed, cancels the other.
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                await BoundedTaskGroup.forEach(targets, atMost: webProbeWidth) { root in
-                    guard !Task.isCancelled else { return }
-                    guard let data = await publicInfo(at: root, using: session),
-                          let server = server(fromPublicInfo: data, at: root) else { return }
-                    found(server, .probe)
-
-                    // Only the same server counts: the published address could point somewhere else entirely.
-                    guard let secure = secureAddress(fromPublicInfo: data),
-                          let secureData = await publicInfo(at: secure, using: secureSession),
-                          let secureServer = Self.server(fromPublicInfo: secureData, at: secure),
-                          secureServer.id == server.id else { return }
-                    found(DiscoveredServer(id: server.id, name: server.name, address: secure), .secure)
-                }
+        init() {
+            func configuration(request: TimeInterval, resource: TimeInterval) -> URLSessionConfiguration {
+                let configuration = URLSessionConfiguration.ephemeral
+                configuration.timeoutIntervalForRequest = request
+                configuration.timeoutIntervalForResource = resource
+                configuration.waitsForConnectivity = false
+                configuration.httpCookieStorage = nil
+                configuration.urlCache = nil
+                return configuration
             }
-            group.addTask { try? await Task.sleep(for: timeout) }
-            await group.next()
-            group.cancelAll()
+            // An address with nothing on it never answers, so the wait is short; a server on the same network
+            // answers in milliseconds.
+            let local = configuration(request: 1.2, resource: 1.5)
+            local.httpMaximumConnectionsPerHost = 1
+            localSession = URLSession(configuration: local)
+            secureSession = URLSession(configuration: configuration(request: 3, resource: 4))
+        }
+
+        func local(_ root: URL) async -> Data? { await Self.publicInfo(at: root, using: localSession) }
+        func secure(_ root: URL) async -> Data? { await Self.publicInfo(at: root, using: secureSession) }
+
+        /// Cancels anything still going and lets the sessions go.
+        func invalidate() {
+            localSession.invalidateAndCancel()
+            secureSession.invalidateAndCancel()
+        }
+
+        private static func publicInfo(at root: URL, using session: URLSession) async -> Data? {
+            var request = URLRequest(url: root.appending(path: "System/Info/Public"))
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            guard let (data, response) = try? await session.data(for: request),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            return data
         }
     }
 
-    /// Fetches `/System/Info/Public` from the server at `root`, or nil if nothing answers there with it.
-    private static func publicInfo(at root: URL, using session: URLSession) async -> Data? {
-        var request = URLRequest(url: root.appending(path: "System/Info/Public"))
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        guard let (data, response) = try? await session.data(for: request),
-              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
-        return data
+    /// The roots to probe: each address's ports one after the other, so no port is always the last thing asked when
+    /// time runs out.
+    static func webProbeTargets(hosts: [UInt32]) -> [URL] {
+        hosts.flatMap { host in webPorts.compactMap { URL(string: "http://\(dottedString(host)):\($0)") } }
     }
 
-    // MARK: - Sockets
+    /// Asks every address on the local subnets for Jellyfin's public server info on each of `webPorts`, until all have
+    /// answered or failed, or the search is cancelled. Each server found is reported straight away, then again at its
+    /// HTTPS address if it gives one that works.
+    private static func probeWebPorts(report: @escaping Report, fetcher: PublicInfoFetcher) async {
+        let targets = webProbeTargets(hosts: Set(localSubnets().flatMap(\.sweepAddresses)).sorted())
+        await BoundedTaskGroup.forEach(targets, atMost: webProbeWidth) { root in
+            guard !Task.isCancelled,
+                  let data = await fetcher.local(root),
+                  let server = server(fromPublicInfo: data, at: root) else { return }
+            report(server, .probe)
+            if let secure = await verified(server, at: secureAddress(fromPublicInfo: data), fetch: fetcher.secure) {
+                report(secure, .secure)
+            }
+        }
+    }
 
-    /// Runs one search on the calling thread, blocking until `timeout` passes or the task is cancelled.
-    private static func search(timeout: Duration, found: (DiscoveredServer) -> Void) {
+    // MARK: - UDP
+
+    /// Asks "Who is JellyfinServer?" over UDP and reports each server that answers, until the search is cancelled. An
+    /// answer with an HTTPS address, or a host name, is checked there too, and reported again if it works.
+    ///
+    /// The socket doesn't block: what's arrived is read, then the task sleeps a moment, so the search never holds one of
+    /// the threads Swift concurrency shares between everything.
+    private static func searchUDP(report: @escaping Report, fetcher: PublicInfoFetcher) async {
         let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else {
             logger.error("Couldn't open a socket for discovery: \(String(cString: strerror(errno)))")
@@ -269,6 +336,7 @@ nonisolated enum ServerDiscovery {
         defer { close(fd) }
         var on: Int32 = 1
         setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, socklen_t(MemoryLayout<Int32>.size))
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
 
         let subnets = localSubnets()
         let broadcasts = Set(subnets.map(\.broadcast) + [UInt32.max])
@@ -276,45 +344,62 @@ nonisolated enum ServerDiscovery {
         let broadcastSent = broadcasts.reduce(false) { send(on: fd, to: $1) || $0 }
         if !broadcastSent { logger.info("Broadcast discovery isn't available; asking each local address instead") }
 
-        let clock = ContinuousClock()
-        let start = clock.now
-        let deadline = start + timeout
+        let start = ContinuousClock.now
         var hasSwept = false
         var seen = Set<String>()
         var buffer = [UInt8](repeating: 0, count: 4096)
 
-        while clock.now < deadline, !Task.isCancelled {
-            if !hasSwept, !broadcastSent || (seen.isEmpty && clock.now - start > .seconds(1)) {
-                hasSwept = true
-                sweep(on: fd, subnets: subnets)
-            }
-
-            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-            guard poll(&descriptor, 1, 100) > 0 else { continue }
-
-            var from = sockaddr_in()
-            var fromLength = socklen_t(MemoryLayout<sockaddr_in>.size)
-            let count = withUnsafeMutablePointer(to: &from) { pointer in
-                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    recvfrom(fd, &buffer, buffer.count, 0, $0, &fromLength)
+        await withTaskGroup(of: Void.self) { checks in
+            while !Task.isCancelled {
+                if !hasSwept, !broadcastSent || (seen.isEmpty && ContinuousClock.now - start > .seconds(1)) {
+                    hasSwept = true
+                    await sweep(on: fd, subnets: subnets)
                 }
+
+                while let (data, sender) = receive(on: fd, into: &buffer) {
+                    guard let server = server(fromReply: data, sender: sender, subnets: subnets),
+                          seen.insert(server.id).inserted else { continue }
+                    report(server, .reply)
+                    if let candidate = secureCandidate(for: server.address) {
+                        checks.addTask {
+                            if let secure = await verified(server, at: candidate, fetch: fetcher.secure) {
+                                report(secure, .secure)
+                            }
+                        }
+                    }
+                }
+
+                try? await Task.sleep(for: .milliseconds(50))
             }
-            guard count > 0 else { continue }
-            let sender = UInt32(bigEndian: from.sin_addr.s_addr)
-            if let server = server(fromReply: Data(buffer[0 ..< count]), sender: sender, subnets: subnets),
-               seen.insert(server.id).inserted {
-                found(server)
-            }
+            checks.cancelAll()
         }
     }
 
+    /// The next answer waiting on `fd` and the address it came from (host byte order), or nil if there's none yet.
+    private static func receive(on fd: Int32, into buffer: inout [UInt8]) -> (Data, UInt32)? {
+        var from = sockaddr_in()
+        var fromLength = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let capacity = buffer.count
+        let count = withUnsafeMutablePointer(to: &from) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                recvfrom(fd, &buffer, capacity, 0, $0, &fromLength)
+            }
+        }
+        guard count > 0 else { return nil }
+        return (Data(buffer[0 ..< count]), UInt32(bigEndian: from.sin_addr.s_addr))
+    }
+
     /// Asks every address in each subnet, pausing now and then so the burst doesn't overrun the interface's queue.
-    private static func sweep(on fd: Int32, subnets: [Subnet]) {
-        let addresses = Set(subnets.flatMap(\.sweepAddresses))
+    private static func sweep(on fd: Int32, subnets: [Subnet]) async {
+        let addresses = Set(subnets.flatMap(\.sweepAddresses)).sorted()
         for (index, address) in addresses.enumerated() {
             if Task.isCancelled { return }
-            _ = send(on: fd, to: address)
-            if index % 32 == 31 { usleep(2_000) }
+            // The socket doesn't block, so a full queue fails the send instead; it gets one more try once it's drained.
+            if !send(on: fd, to: address), errno == EAGAIN || errno == ENOBUFS {
+                try? await Task.sleep(for: .milliseconds(5))
+                _ = send(on: fd, to: address)
+            }
+            if index % 32 == 31 { try? await Task.sleep(for: .milliseconds(2)) }
         }
     }
 
