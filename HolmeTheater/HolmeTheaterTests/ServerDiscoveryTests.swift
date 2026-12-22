@@ -301,15 +301,6 @@ struct SignInRulesTests {
         #expect(SignInRules.searchesOnActivation(lastSearch: now - .seconds(31), now: now))
     }
 
-    @Test func followsABetterAddressForThePickedServer() {
-        let plain = server("http://192.168.1.3:30013"), secure = server("https://tv.example.com")
-        #expect(SignInRules.followsUpgrade(from: plain, to: secure, address: "http://192.168.1.3:30013", isSigningIn: false))
-        // Signing in already, a different server picked, or nothing new.
-        #expect(!SignInRules.followsUpgrade(from: plain, to: secure, address: "http://192.168.1.3:30013", isSigningIn: true))
-        #expect(!SignInRules.followsUpgrade(from: plain, to: secure, address: "http://192.168.1.9:8096", isSigningIn: false))
-        #expect(!SignInRules.followsUpgrade(from: plain, to: plain, address: "http://192.168.1.3:30013", isSigningIn: false))
-    }
-
     @Test func keepsOneRowPerServer() {
         var list = [server("http://192.168.1.3:30013")]
         list.replaceOrAppend(server("https://tv.example.com"))

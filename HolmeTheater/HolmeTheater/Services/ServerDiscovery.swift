@@ -172,9 +172,14 @@ nonisolated enum ServerDiscovery {
         guard let info = try? JSONDecoder().decode(Info.self, from: data),
               let id = info.Id, !id.isEmpty,
               info.ProductName.map({ $0.localizedCaseInsensitiveContains("Jellyfin") }) ?? true else { return nil }
-        let name = info.ServerName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let host = url.host() ?? url.absoluteString
-        return DiscoveredServer(id: id, name: name?.isEmpty == false ? name ?? host : host, address: url)
+        return DiscoveredServer(id: id, name: displayName(info.ServerName, fallback: host), address: url)
+    }
+
+    /// `name` trimmed, or `fallback` when it's missing or blank.
+    static func displayName(_ name: String?, fallback: String) -> String {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
     }
 
     /// Reads a server's answer. `sender` is where the answer came from, in host byte order, and `subnets` are this
@@ -201,8 +206,7 @@ nonisolated enum ServerDiscovery {
         }
         guard let url = components.url, let shownHost = url.host() else { return nil }
 
-        let name = reply.Name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return DiscoveredServer(id: id, name: name?.isEmpty == false ? name ?? shownHost : shownHost, address: url)
+        return DiscoveredServer(id: id, name: displayName(reply.Name, fallback: shownHost), address: url)
     }
 
     /// The HTTPS address to try for a server that gave `url` as its own, or nil if there's none worth trying.
@@ -262,6 +266,17 @@ nonisolated enum ServerDiscovery {
         private let localSession: URLSession
         private let secureSession: URLSession
 
+        /// The most of a response that's read; a server's public info is a few hundred bytes.
+        private static let maxBytes = 64 * 1024
+
+        /// Refuses redirects, so an answer can't send the probe somewhere else.
+        private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+            func urlSession(
+                _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+            ) { completionHandler(nil) }
+        }
+
         init() {
             func configuration(request: TimeInterval, resource: TimeInterval) -> URLSessionConfiguration {
                 let configuration = URLSessionConfiguration.ephemeral
@@ -276,8 +291,10 @@ nonisolated enum ServerDiscovery {
             // answers in milliseconds.
             let local = configuration(request: 1.2, resource: 1.5)
             local.httpMaximumConnectionsPerHost = 1
-            localSession = URLSession(configuration: local)
-            secureSession = URLSession(configuration: configuration(request: 3, resource: 4))
+            localSession = URLSession(configuration: local, delegate: NoRedirects(), delegateQueue: nil)
+            secureSession = URLSession(
+                configuration: configuration(request: 3, resource: 4), delegate: NoRedirects(), delegateQueue: nil
+            )
         }
 
         func local(_ root: URL) async -> Data? { await Self.publicInfo(at: root, using: localSession) }
@@ -292,8 +309,15 @@ nonisolated enum ServerDiscovery {
         private static func publicInfo(at root: URL, using session: URLSession) async -> Data? {
             var request = URLRequest(url: root.appending(path: "System/Info/Public"))
             request.setValue("application/json", forHTTPHeaderField: "Accept")
-            guard let (data, response) = try? await session.data(for: request),
+            guard let (bytes, response) = try? await session.bytes(for: request),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            var data = Data()
+            do {
+                for try await byte in bytes {
+                    data.append(byte)
+                    if data.count > maxBytes { return nil }
+                }
+            } catch { return nil }
             return data
         }
     }
@@ -359,7 +383,11 @@ nonisolated enum ServerDiscovery {
                 while let (data, sender) = receive(on: fd, into: &buffer) {
                     guard let server = server(fromReply: data, sender: sender, subnets: subnets),
                           seen.insert(server.id).inserted else { continue }
-                    report(server, .reply)
+                    // A reply is unauthenticated: only list it as it is when it names an address on this network.
+                    // Anything else is listed only once it answers over HTTPS as the same server (below).
+                    if let given = ipv4(server.address.host() ?? ""), subnets.contains(where: { $0.contains(given) }) {
+                        report(server, .reply)
+                    }
                     if let candidate = secureCandidate(for: server.address) {
                         checks.addTask {
                             if let secure = await verified(server, at: candidate, fetch: fetcher.secure) {

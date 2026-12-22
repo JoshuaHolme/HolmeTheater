@@ -472,18 +472,13 @@ struct SignInView: View {
         var found: [DiscoveredServer] = []
         for await server in appModel.discoverServers() {
             found.replaceOrAppend(server)
-            let previous = discovered.first { $0.id == server.id }
+            // A better address only updates the row. The address field is never rewritten unasked, since the
+            // server's ID and address come from replies anything on the network can send.
             discovered.replaceOrAppend(server)
-            // A better address for the server the user picked, before they've started signing in, takes its place.
-            if let previous, SignInRules.followsUpgrade(
-                from: previous, to: server, address: trimmedAddress,
-                isSigningIn: isSigningIn || quickConnectTask != nil || pendingMethod != nil
-            ) {
-                choose(server)
-            }
         }
         // Cancelled when the screen goes away; nothing left to update then.
-        if !Task.isCancelled {
+        // An empty search (e.g. local network permission still pending) keeps what was already shown.
+        if !Task.isCancelled, !found.isEmpty {
             discovered = found
         }
         isDiscovering = false
@@ -615,18 +610,6 @@ nonisolated enum SignInRules {
     static func searchesOnActivation(lastSearch: ContinuousClock.Instant?, now: ContinuousClock.Instant) -> Bool {
         guard let lastSearch else { return true }
         return now - lastSearch >= activationSearchInterval
-    }
-
-    /// Whether a found server's better address should replace the one in the address field: it's the server the field
-    /// points at, at a new address, and nobody's signing in to it yet.
-    static func followsUpgrade(
-        from previous: DiscoveredServer,
-        to server: DiscoveredServer,
-        address: String,
-        isSigningIn: Bool
-    ) -> Bool {
-        previous.id == server.id && previous.address != server.address
-            && address == previous.address.absoluteString && !isSigningIn
     }
 }
 
