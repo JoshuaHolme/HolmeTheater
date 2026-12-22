@@ -263,11 +263,21 @@ private struct WideCardStatus: View {
 
 /// Loads a logo and cuts off the empty (transparent) margin around its artwork, so a logo drawn small in a big canvas isn't
 /// sized by the canvas and left looking tiny beside the others. Done once per logo and kept.
-private nonisolated enum LogoTrimmer {
+nonisolated enum LogoTrimmer {
     /// Pixels fainter than this (of 255) count as empty, so a barely there glow doesn't keep a margin.
     private static let emptyBelow: UInt8 = 24
 
-    private static let cache = SharedCache<NSURL, UIImage>()
+    /// Trimmed logos are small, but a long scroll through shows meets a lot of them.
+    private static let cache = SharedCache<NSURL, UIImage>(totalCostLimit: 30 * 1024 * 1024)
+
+    /// Forgets every trimmed logo, along with ``ImageCache``'s pictures on sign-out.
+    static func removeAll() { cache.removeAllObjects() }
+
+    /// Roughly what a decoded image takes in memory, for the cache's limit.
+    private static func cost(of image: UIImage) -> Int {
+        guard let cgImage = image.cgImage else { return 0 }
+        return cgImage.bytesPerRow * cgImage.height
+    }
 
     /// The trimmed logo, if it's been made before.
     static func cachedImage(for url: URL) -> UIImage? {
@@ -295,7 +305,7 @@ private nonisolated enum LogoTrimmer {
     @concurrent private static func makeTrimmedImage(for url: URL) async -> UIImage? {
         guard let image = await ImageCache.shared.image(for: url) else { return nil }
         let trimmed = trimmed(image)
-        cache.setObject(trimmed, forKey: url as NSURL)
+        cache.setObject(trimmed, forKey: url as NSURL, cost: cost(of: trimmed))
         return trimmed
     }
 

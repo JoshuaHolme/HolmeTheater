@@ -53,7 +53,7 @@ struct SupportView: View {
                     }
                     ForEach(support.products) { product in
                         Button { buy(product) } label: {
-                            TVSettingsRow(title: LocalizedStringKey(title(for: product)), value: LocalizedStringKey(product.displayPrice))
+                            TVSettingsRow(title: "\(title(for: product))", value: "\(product.displayPrice)")
                         }
                         .buttonStyle(.card)
                         .disabled(buying != nil)

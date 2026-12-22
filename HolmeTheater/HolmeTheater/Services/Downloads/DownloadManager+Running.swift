@@ -353,8 +353,10 @@ extension DownloadManager {
         let session = detailsSession
         let missing = Set(items.flatMap(DownloadStore.artworkURLs(of:))).filter { !store.hasArtwork(for: $0) }
         await BoundedTaskGroup.forEach(Array(missing)) { url in
+            // Held to what the image cache takes: an image, and not too big, so a misbehaving server can't fill the disk.
             guard let (data, response) = try? await session.data(from: url),
-                  (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+                  (response as? HTTPURLResponse)?.statusCode == 200,
+                  ImageCache.isAcceptable(response, size: data.count) else { return }
             store.saveArtwork(data, for: url)
         }
     }

@@ -319,7 +319,8 @@ private struct HomeLibraryChoiceView: View {
                 if let libraries {
                     let shown = reordering?.ordered(libraries) ?? libraries
                     ForEach(shown) { library in
-                        TVToggleRow(title: LocalizedStringKey(library.name), isOn: isIncluded(library))
+                        // Interpolated, so the server's name is shown as it is: not read as Markdown, or looked up as a key.
+                        TVToggleRow(title: "\(library.name)", isOn: isIncluded(library))
                     }
                     if libraries.isEmpty {
                         TVSettingsCaption(text: "No movie or TV libraries")

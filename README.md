@@ -23,10 +23,10 @@ Holme Theater is an independent project and is not affiliated with or endorsed b
 - **Downloads:** movies, episodes, or whole seasons for offline viewing, with Live Activity progress on iPhone and iPad (experimental on Apple TV)
 - **Sync:** watch progress, watched state, and favorites go back to the server, including progress made offline
 - **Sign-in:** username and password or [Quick Connect](https://jellyfin.org/docs/general/server/quick-connect/), and approving Quick Connect codes for other devices
+- **Server discovery:** finds Jellyfin servers on the local network, including ones in containers (such as NAS apps) that only expose their web port, and prefers a server's own HTTPS address when it works
 - **Seasonal themes**, which you can turn off, pin, or schedule
 
-Not implemented yet: server discovery on the local network; music, photos, and Live TV; and formats AVPlayer can't
-play natively.
+Not implemented yet: music, photos, and Live TV; and formats AVPlayer can't play natively.
 
 ## Requirements
 
